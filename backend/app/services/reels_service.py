@@ -9,7 +9,6 @@ person and to followers they follow back (`user_follow`). Following is
 instant, so following back is how a private account lets someone in. Book data always comes
 from PostgreSQL.
 """
-import random
 from datetime import datetime
 
 from bson import ObjectId
@@ -18,6 +17,7 @@ from fastapi import HTTPException
 
 from app import mongo
 from app.database import db
+from app.services import feed_service
 from app.services.discover_service import CARD
 
 VIBES = ["fun_fact", "must_read", "cried", "mind_blown", "slow_start", "overrated", "comfort", "quote"]
@@ -115,9 +115,9 @@ def _talked_about(viewer, only=None):
         return []
 
 
-def feed(viewer, mode="for_you", limit=8, genre=None):
+def feed(viewer, mode="for_you", limit=8, genre=None, exclude=None):
     """
-    for_you   : well-rated books picked at random (optionally in a genre)
+    for_you   : learns from the reader and does not repeat books (optionally in a genre)
     latest    : books anyone has just posted takes about, newest first
     following : books the people you follow have posted takes about
     """
@@ -127,26 +127,10 @@ def feed(viewer, mode="for_you", limit=8, genre=None):
         people = _following(viewer)
         return _reels(_talked_about(viewer, people), viewer) if people else []
 
-    where, params = ["bs.avg_rating >= 3.6", "bs.ratings_count >= 10", "bs.cover_url IS NOT NULL"], []
-    if genre:
-        where.append("%s = ANY(bs.genres)")
-        params.append(genre)
-    sql_where = " AND ".join(where)
-    with db.cursor() as cur:
-        # A fresh random order every request (hash of id + seed), then one book per author
-        cur.execute(
-            f"""SELECT bs.book_id, bs.authors[1] AS author FROM book_summary bs WHERE {sql_where}
-                ORDER BY md5(bs.book_id::text || %s) LIMIT %s""",
-            params + [str(random.random()), limit * 4],
-        )
-        rows = cur.fetchall()
-    ids, authors = [], set()
-    for r in rows:
-        if r["author"] in authors:
-            continue
-        authors.add(r["author"])
-        ids.append(r["book_id"])
-    return _reels(ids[:limit], viewer)
+    # "for you": the learning feed (app/services/feed_service.py)
+    picks = {x["book_id"]: x for x in feed_service.pick(viewer, limit, genre, exclude or ())}
+    return [{**r, "why": picks[r["book"]["book_id"]]["why"], "explore": picks[r["book"]["book_id"]]["explore"]}
+            for r in _reels(list(picks), viewer)]
 
 
 def book_takes(book_id, viewer):

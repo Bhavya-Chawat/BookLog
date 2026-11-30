@@ -9,6 +9,7 @@ Collections
   messages               direct messages between readers who follow each other
   presence               last time each reader was active ("online now")
   user_state             per-reader settings such as when notifications were last read
+  feed_events            what readers did in the feed (no repeats, and the taste model learns)
 
 If MongoDB is down, logging is skipped and readers fall back gracefully.
 """
@@ -46,6 +47,8 @@ def ensure_indexes():
         mdb.messages.create_index([("to", ASCENDING), ("read", ASCENDING)])
         mdb.presence.create_index("user_id", unique=True)
         mdb.user_state.create_index("user_id", unique=True)
+        mdb.feed_events.create_index([("user_id", ASCENDING), ("ts", DESCENDING)])
+        mdb.feed_events.create_index("ts", expireAfterSeconds=60 * 60 * 24 * 90)
         return True
     except Exception as e:
         print(f"MongoDB not available: {e}")
@@ -119,3 +122,4 @@ def delete_user_data(user_id: int):
     mdb.messages.delete_many({"$or": [{"from": user_id}, {"to": user_id}]})
     mdb.presence.delete_many({"user_id": user_id})
     mdb.user_state.delete_many({"user_id": user_id})
+    mdb.feed_events.delete_many({"user_id": user_id})

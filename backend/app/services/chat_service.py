@@ -1,11 +1,12 @@
 """
 Book chatbot (OpenAI) with conversation history in MongoDB.
 
-Reliability rule from the SRS: the bot may only recommend books that exist
-in our database. The model never sees the catalogue directly; it calls the
-`search_books` tool (SQL against PostgreSQL) and then `show_books` with the
-ids it picked. Ids that the database did not return are dropped, so the
-cards shown to the user are always real catalogue books.
+Reliability rule: every card is a real book in our database. The model never
+sees the catalogue directly; it calls `search_books` (search by meaning plus
+SQL filters) and then `show_books` with the ids it picked. Ids no tool
+returned are dropped. If a book the reader asks for isn't in the catalogue,
+`find_book_online` looks it up on Open Library and adds it to the database
+first, so the same rule still holds.
 """
 import json
 import os
@@ -13,8 +14,9 @@ import uuid
 
 from fastapi import HTTPException
 
-from app import mongo
+from app import mongo, nlp
 from app.database import db
+from app.services import online_books
 from app.services.book_service import BOOK_CARD
 
 MAX_TOOL_ROUNDS = 5
@@ -31,6 +33,7 @@ SEARCH_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
+                "meaning": {"type": "string", "description": "The best way to search: one or two sentences describing the book the user wants (plot, feeling, pace, setting, characters). Matched by meaning, so use full phrases. Describe what they want, not what they dislike."},
                 "similar_to_title": {"type": "string", "description": "A book the user mentions ('like Harry Potter'). Finds books sharing its genres, by OTHER authors unless include_same_author is true."},
                 "include_same_author": {"type": "boolean", "description": "Also return books by the same author/series as similar_to_title (default false)"},
                 "text": {"type": "string", "description": "Themes, moods or plot words matched against titles, genres and descriptions, e.g. 'magic school', 'space war', 'cosy village murder'. Do NOT put a book title here."},
@@ -45,6 +48,35 @@ SEARCH_TOOL = {
                 "exclude_already_read": {"type": "boolean", "description": "Skip books the user has logged (default true)"},
                 "limit": {"type": "integer", "description": "Max results, up to 15"},
             },
+        },
+    },
+}
+
+ONLINE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "find_book_online",
+        "description": (
+            "Use when the user asks for one specific book that find_title and search_books did not return. "
+            "Looks it up on Open Library and adds it to the catalogue so it can be shown as a card."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"title": {"type": "string"}, "author": {"type": "string"}},
+            "required": ["title"],
+        },
+    },
+}
+
+TITLE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "find_title",
+        "description": "Check whether a specific book (by title) is in the catalogue.",
+        "parameters": {
+            "type": "object",
+            "properties": {"title": {"type": "string"}, "author": {"type": "string"}},
+            "required": ["title"],
         },
     },
 }
@@ -94,6 +126,9 @@ def _genre_names():
 def search_books_tool(viewer, args: dict):
     """Runs the model's search request as parameterised SQL. Returns a list of book dicts."""
     limit = max(1, min(int(args.get("limit") or 10), 15))
+    meaning, close = (args.get("meaning") or "").strip(), {}
+    if meaning and len(nlp.vectors()[0]):
+        close = dict(nlp.nearest(nlp.embed_query(meaning), 150))
     where, params = [], {"limit": limit, "me": viewer.user_id}
     score_parts = ["bs.avg_rating / 5", "ln(2 + bs.ratings_count) / 20"]
 
@@ -116,7 +151,15 @@ def search_books_tool(viewer, args: dict):
                 where.append("""NOT EXISTS (SELECT 1 FROM book_author a1 JOIN book_author a2 USING (author_id)
                                             WHERE a1.book_id = bs.book_id AND a2.book_id = %(src)s)""")
 
+    if close:
+        params["close_ids"], params["close_sims"] = list(close), list(close.values())
+        where.append("bs.book_id = ANY(%(close_ids)s)")
+        score_parts.append("25 * ((%(close_sims)s::float8[])[array_position(%(close_ids)s::int[], bs.book_id)] - "
+                           "(SELECT min(s) FROM unnest(%(close_sims)s::float8[]) s))")
+
     text = (args.get("text") or "").strip().lower()
+    if not close and meaning:
+        text = text or meaning.lower()  # vectors not built yet: fall back to keyword search
     if text:
         params["text"] = text
         where.append("""(word_similarity(%(text)s, lower(bs.title || ' ' || array_to_string(bs.genres, ' '))) > 0.3
@@ -158,6 +201,43 @@ def search_books_tool(viewer, args: dict):
         return cur.fetchall()
 
 
+def _rows(book_ids):
+    with db.cursor() as cur:
+        cur.execute(f"""SELECT {BOOK_CARD}, bs.page_count, bs.pub_year, left(bs.description, 220) AS description
+                        FROM book_summary bs WHERE bs.book_id = ANY(%s)""", (book_ids,))
+        return cur.fetchall()
+
+
+def find_title_tool(args):
+    title = (args.get("title") or "").strip()[:200]
+    if not title:
+        return []
+    with db.cursor() as cur:
+        book_id = online_books.find_in_catalogue(cur, title, [args["author"]] if args.get("author") else ())
+    return _rows([book_id]) if book_id else []
+
+
+def find_online_tool(viewer, args):
+    """(rows, note). Adds the book to the database when it is new."""
+    title, author = (args.get("title") or "").strip()[:200], (args.get("author") or "").strip()[:200] or None
+    if not title:
+        return [], "No title given."
+    here = find_title_tool({"title": title, "author": author})
+    if here:
+        return here, "Already in the catalogue."
+    try:
+        doc = online_books.search_online(title, author)
+        if not doc:
+            return [], "Open Library has no good match with a cover. Say you couldn't find it; don't guess."
+        book_id, created = online_books.add_to_catalogue(viewer, doc)
+    except online_books.LookupFailed as e:
+        return [], str(e)
+    rows = _rows([book_id])
+    for r in rows:
+        r["newly_added"] = created
+    return rows, "Found online and added to the catalogue." if created else "Already in the catalogue."
+
+
 def _system_prompt(viewer):
     with db.cursor() as cur:
         cur.execute(
@@ -171,15 +251,25 @@ def _system_prompt(viewer):
         )
         favs = [r["name"] for r in cur.fetchall()]
     history = "; ".join(f"{r['title']} ({r['rating']}★)" if r["rating"] else r["title"] for r in recent) or "nothing yet"
-    return f"""You are BookLog's reading assistant. You recommend books from the BookLog catalogue only.
+    return f"""You are BookLog's reading assistant. You recommend books from the BookLog catalogue.
+
+First work out what the user really needs: the feeling, pace, themes, length, what to avoid, and whether
+they want one specific book or ideas. If the request is too vague to act on at all (like "give me a book"),
+ask one short question. Otherwise search straight away.
+
+A specific book ("do you have <title>", "find me <title>"):
+- call find_title; if it returns nothing, call find_book_online, then show_books with the result.
+- Don't write that you added a book; the app adds that sentence to your reply itself.
+- If the user describes a book but forgot its name and you are confident which book it is, check it the same way.
 
 How to answer a request for books:
 1. Call search_books (often 2-3 times with different parameters) to gather candidates.
    - "like <book>" -> similar_to_title=<book>; it already skips the same author/series. Also try text=<its themes> and genres.
-   - moods/themes -> text + genres. Lengths, years, ratings -> the numeric filters.
+   - always fill `meaning` with a rich description of what they want.
+   - moods/themes -> meaning (+ genres only if they named one). Lengths, years, ratings -> the numeric filters.
    - If results are few or off-target, IMMEDIATELY search again with broader parameters. Never ask the user for permission to search.
 2. Pick the 3-8 best matches and call show_books with a one-sentence intro and a short reason per book.
-   Only use book_ids that search_books returned. Never invent books.
+   Only use book_ids that a tool returned. Never invent books.
 3. Do not list books in plain text; the cards are the answer.
 
 For follow-ups ("more", "shorter ones", "any older?") use the books already shown (listed in the conversation) and
@@ -197,6 +287,12 @@ def _fallback_reason(row):
     if row.get("average_rating"):
         bits.append(f"rated {float(row['average_rating']):.1f}★ by readers")
     return ("Picked as " + " and ".join(bits) + ".") if bits else "Matched your request in the catalogue."
+
+
+def _added_notice(rows):
+    """Said by the code, not the model, so an automatic add is never silent."""
+    names = " and ".join(f"“{r['title']}”" for r in rows)
+    return f"I added {names} to BookLog, since it wasn't in the catalogue yet."
 
 
 def _jsonable(row):
@@ -257,12 +353,16 @@ def send_message(viewer, content, session_id=None):
 
     found = {}  # book_id -> row: everything search_books returned this turn
     reply, picks = None, None
+    added = {}  # book_id -> row: books added to the catalogue this turn
     for _ in range(MAX_TOOL_ROUNDS):
         try:
             resp = client.chat.completions.create(
-                model=model, messages=messages, tools=[SEARCH_TOOL, SHOW_TOOL], temperature=0.3,
+                model=model, messages=messages, tools=[SEARCH_TOOL, TITLE_TOOL, ONLINE_TOOL, SHOW_TOOL], temperature=0.3,
             )
         except Exception as e:
+            if added:  # the book is already saved, so the reader still has to hear about it
+                reply, picks = "", []
+                break
             raise HTTPException(502, f"The chatbot service failed: {e}")
         msg = resp.choices[0].message
         if not msg.tool_calls:
@@ -281,12 +381,22 @@ def send_message(viewer, content, session_id=None):
                 reply = (args.get("intro") or "").strip()
                 result = {"shown": len(picks)}
             else:
-                rows = search_books_tool(viewer, args)
+                note = None
+                if tc.function.name == "find_title":
+                    rows = find_title_tool(args)
+                elif tc.function.name == "find_book_online":
+                    rows, note = find_online_tool(viewer, args)
+                    added.update({r["book_id"]: r for r in rows if r.get("newly_added")})
+                else:
+                    rows = search_books_tool(viewer, args)
                 for r in rows:
+                    r["newly_added"] = r.get("newly_added") or found.get(r["book_id"], {}).get("newly_added", False)
                     found[r["book_id"]] = r
                 result = [{"book_id": r["book_id"], "title": r["title"], "authors": r["authors"], "genres": r["categories"],
                            "rating": r["average_rating"], "pages": r["page_count"], "year": r["pub_year"],
                            "description": r["description"]} for r in rows]
+                if note:
+                    result = {"note": note, "books": result}
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(result)})
         if picks:
             break
@@ -297,7 +407,10 @@ def send_message(viewer, content, session_id=None):
     if reply is None:
         reply = "Here are some books from the catalogue that match." if picks else \
             "Sorry, I couldn't find anything for that. Try different words or a genre."
-    if not reply and picks:
+    # an added book always gets a card, even if the model didn't pick it
+    chosen = {p["book_id"] for p in picks or []}
+    picks = [{"book_id": b, "reason": None} for b in added if b not in chosen] + (picks or [])
+    if not reply and picks and not added:
         reply = "Here are some picks for you."
 
     seen, cards = set(), []
@@ -308,6 +421,9 @@ def send_message(viewer, content, session_id=None):
         row = {k: v for k, v in found[p["book_id"]].items() if k != "description"}
         reason = (p.get("reason") or "").strip() or _fallback_reason(row)
         cards.append(_jsonable({**row, "reason": reason}))
+
+    if added:
+        reply = f"{reply}\n\n{_added_notice(added.values())}".strip()
 
     now = mongo.now()
     doc["messages"] += [

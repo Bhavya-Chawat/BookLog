@@ -63,11 +63,15 @@ def update_me(viewer, fields):
 
 def set_favourite_genres(viewer, genre_names):
     with db.cursor() as cur:
-        cur.execute("DELETE FROM user_genre WHERE user_id = %s", (viewer.user_id,))
+        # only real changes are written, so the taste model learns a genre once
+        cur.execute("""DELETE FROM user_genre WHERE user_id = %s
+                       AND genre_id NOT IN (SELECT genre_id FROM genre WHERE name = ANY(%s))""",
+                    (viewer.user_id, list(genre_names)))
         cur.execute(
             """INSERT INTO user_genre (user_id, genre_id)
-               SELECT %s, genre_id FROM genre WHERE name = ANY(%s)""",
-            (viewer.user_id, list(genre_names)),
+               SELECT %(u)s, g.genre_id FROM genre g WHERE g.name = ANY(%(names)s)
+               AND NOT EXISTS (SELECT 1 FROM user_genre x WHERE x.user_id = %(u)s AND x.genre_id = g.genre_id)""",
+            {"u": viewer.user_id, "names": list(genre_names)},
         )
     mongo.clear_recommendations(viewer.user_id)
     return get_me(viewer)
@@ -103,9 +107,10 @@ def export_data(viewer):
         comments = cur.fetchall()
         cur.execute("SELECT year, target_books, books_finished FROM reading_goal WHERE user_id = %s", (viewer.user_id,))
         goals = cur.fetchall()
-    chats = []
+    chats, activity = [], []
     try:
         chats = list(mongo.get_db().chat_sessions.find({"user_id": viewer.user_id}, {"_id": 0}))
+        activity = list(mongo.get_db().feed_events.find({"user_id": viewer.user_id}, {"_id": 0, "user_id": 0}))
     except Exception:
         pass
     return {
@@ -119,6 +124,7 @@ def export_data(viewer):
         "followers": followers,
         "followed_authors": [a["name"] for a in book_service.get_followed_authors(viewer.user_id)],
         "chat_history": chats,
+        "feed_activity": activity,
     }
 
 

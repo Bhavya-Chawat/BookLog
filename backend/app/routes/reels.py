@@ -1,11 +1,11 @@
 """Flips feed (one book per screen) and public takes."""
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.deps import Viewer, viewer_optional, viewer_required
-from app.services import reels_service
+from app.services import feed_service, reels_service
 
 router = APIRouter(tags=["reels"])
 
@@ -22,9 +22,23 @@ def flips(
     mode: Literal["for_you", "latest", "following"] = "for_you",
     genre: Optional[str] = None,
     limit: int = Query(8, ge=1, le=20),
+    exclude: str = Query("", max_length=4000, description="Comma-separated book ids already on screen"),
     viewer: Optional[Viewer] = Depends(viewer_optional),
 ):
-    return reels_service.feed(viewer, mode, limit, genre)
+    seen = [int(x) for x in exclude.split(",") if x.isdecimal() and len(x) < 10]
+    return reels_service.feed(viewer, mode, limit, genre, seen)
+
+
+class FeedEvent(BaseModel):
+    book_id: int = Field(..., ge=1, le=2147483647)
+    action: Literal["view", "skip", "dwell", "open", "like", "save"]
+
+
+@router.post("/flips/events", status_code=204)
+def feed_event(body: FeedEvent, viewer: Viewer = Depends(viewer_required)):
+    """What the reader did with a book in the feed: the taste model learns from it."""
+    if not feed_service.record(viewer, body.book_id, body.action):
+        raise HTTPException(404, "Book not found")
 
 
 @router.get("/books/{book_id}/takes")
