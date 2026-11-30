@@ -7,7 +7,7 @@ import { Avatar, Chip, CoverImage, EASE, timeAgo } from '../components/ui';
 import { Book3D, DogEar } from '../components/Dogs';
 import { useAuth } from '../contexts/AuthContext';
 import { coverPalette } from '../utils/colors';
-import { deleteTake, getFlips, getGenreIndex, likeTake, postTake, setShelf } from '../services/api';
+import { deleteTake, getFlips, getGenreIndex, likeTake, postTake, sendFeedEvent, setShelf } from '../services/api';
 
 const VIBES = {
   fun_fact: ['💡', 'Fun fact'],
@@ -114,13 +114,29 @@ const ActionButton = ({ icon: Icon, label, onClick, active, fill }) => (
 );
 
 /** One full-height reel. */
-const Reel = ({ reel, active, saved, takesOpen, onSave, onOpenTakes, onToast }) => {
-  const { book, takes } = reel;
+const Reel = ({ reel, active, saved, takesOpen, onSave, onOpenTakes, onToast, onSignal }) => {
+  const { book, takes, why, explore } = reel;
   const [tint, setTint] = useState(['#E33529', '#8E1F17']);
   const [burst, setBurst] = useState(0);
   useEffect(() => { coverPalette(book.thumbnail, 3).then((p) => p.length && setTint(p)); }, [book.thumbnail]);
 
   const like = () => { setBurst((b) => b + 1); if (!saved) onSave(book); };
+
+  // How long the book stays on screen teaches the feed: a quick flip past is a skip,
+  // a long look counts as interest.
+  const report = useRef(onSignal);
+  useEffect(() => { report.current = onSignal; });
+  useEffect(() => {
+    if (!active) return undefined;
+    const since = Date.now();
+    report.current(book.book_id, 'view');
+    const dwell = setTimeout(() => report.current(book.book_id, 'dwell'), 8000);
+    return () => {
+      clearTimeout(dwell);
+      const ms = Date.now() - since;
+      if (ms > 300 && ms < 2000) report.current(book.book_id, 'skip');
+    };
+  }, [active, book.book_id]);
   const share = async () => {
     try {
       await navigator.clipboard.writeText(`${window.location.origin}/book/${encodeURIComponent(book.title)}`);
@@ -156,7 +172,7 @@ const Reel = ({ reel, active, saved, takesOpen, onSave, onOpenTakes, onToast }) 
         <ActionButton icon={Heart} label={saved ? 'Saved' : 'Want'} active={saved} fill onClick={like} />
         <ActionButton icon={MessageCircle} label={takes.length ? String(takes.length) : 'Take'} active={takesOpen} onClick={() => onOpenTakes(reel)} />
         <ActionButton icon={Link2} label="Share" onClick={share} />
-        <Link to={`/book/${encodeURIComponent(book.title)}`} className="flex flex-col items-center gap-1 text-white group" aria-label="Open book">
+        <Link to={`/book/${encodeURIComponent(book.title)}`} onClick={() => onSignal(book.book_id, 'open')} className="flex flex-col items-center gap-1 text-white group" aria-label="Open book">
           <span className="w-12 h-12 rounded-full bg-red text-[#FBFBF4] flex items-center justify-center transition-transform duration-300 group-hover:-rotate-12 group-hover:scale-110"><ArrowUpRight className="w-[22px] h-[22px]" /></span>
           <span className="font-main caps text-[10px]">Open</span>
         </Link>
@@ -169,6 +185,11 @@ const Reel = ({ reel, active, saved, takesOpen, onSave, onOpenTakes, onToast }) 
         </div>
         <p className="font-display text-[2.6rem] leading-[0.9] line-clamp-2">{book.title}</p>
         <p className="text-[13px] mt-1.5 opacity-85 line-clamp-1">{book.authors?.join(', ')} · ★ {Number(book.average_rating || 0).toFixed(2)}</p>
+        {why && (
+          <p className="mt-2 text-[12px] leading-snug rounded-[12px] bg-black/30 px-3 py-2">
+            <span className="font-semibold mr-1">{explore ? 'Exploring:' : 'Why this book:'}</span>{why}
+          </p>
+        )}
         <div className="mt-3 opacity-90"><FactTicker book={book} active={active} /></div>
       </div>
 
@@ -319,12 +340,20 @@ const FlipsPage = () => {
   const scroller = useRef(null);
   const busy = useRef(false);
 
+  const shown = useRef([]);
+  const exhausted = useRef(false);
+  const signal = useCallback((bookId, action) => { if (currentUser) sendFeedEvent(bookId, action); }, [currentUser]);
+
   const load = useCallback(async (reset) => {
     if (busy.current && !reset) return;
     busy.current = true;
     setLoading(true);
     try {
-      const r = await getFlips(mode, genre);
+      if (reset) { shown.current = []; exhausted.current = false; }
+      const r = await getFlips(mode, genre, mode === 'for_you' ? shown.current : []);
+      const fresh = r.filter((x) => !shown.current.includes(x.book.book_id));
+      shown.current = [...shown.current, ...fresh.map((x) => x.book.book_id)];
+      exhausted.current = !fresh.length;
       setReels((prev) => {
         if (reset) return r;
         const have = new Set(prev.map((x) => x.book.book_id));
@@ -354,8 +383,13 @@ const FlipsPage = () => {
 
   // Endless: fetch more near the end (the latest and following feeds are finite)
   useEffect(() => {
-    if (mode === 'for_you' && reels.length && active >= reels.length - 3) load(false);
+    if (mode === 'for_you' && reels.length && !exhausted.current && active >= reels.length - 4) load(false);
   }, [active, reels.length, mode, load]);
+
+  // Fetch the next covers early so flipping never waits for an image
+  useEffect(() => {
+    reels.slice(active + 1, active + 4).forEach((r) => { if (r.book.thumbnail) new Image().src = r.book.thumbnail; });
+  }, [active, reels]);
 
   // Step by whole reels; a press during a scroll counts from where that scroll is heading
   const target = useRef(0);
@@ -383,6 +417,7 @@ const FlipsPage = () => {
   const save = async (book) => {
     if (!currentUser) { flash('Sign in to save books'); return; }
     setSaved((s) => new Set(s).add(book.book_id));
+    signal(book.book_id, 'save');
     try { await setShelf(book.book_id, 'want_to_read'); flash('Added to Want to read'); } catch { flash('Could not save'); }
   };
   const setTakes = (bookId, takes) => setReels((rs) => rs.map((r) => (r.book.book_id === bookId ? { ...r, takes } : r)));
@@ -403,7 +438,7 @@ const FlipsPage = () => {
           <p className="caps">( Flips )</p>
           <h1 className="font-display text-[clamp(3.6rem,6vw,6.4rem)] mt-3">Flip<br />through</h1>
           <p className="text-[14px] text-text-muted mt-4 max-w-[20rem] leading-relaxed">
-            One book per screen. Scroll to flip to the next, double-click a cover to save it, and see what everyone is saying about it.
+            One book per screen, picked by a feed that learns what you like. Scroll to flip to the next, double-click a cover to save it, and see what everyone is saying about it.
           </p>
 
           <div className="relative flex p-1 rounded-full bg-surface-white mt-6 w-max">
@@ -450,7 +485,7 @@ const FlipsPage = () => {
           >
             {reels.map((r, i) => (
               <div key={r.book.book_id} data-index={i} className="h-full snap-start snap-always">
-                <Reel reel={r} active={i === active} saved={saved.has(r.book.book_id)} takesOpen={sheet === r.book.book_id} onSave={save} onOpenTakes={toggleTakes} onToast={flash} />
+                <Reel reel={r} active={i === active} saved={saved.has(r.book.book_id)} takesOpen={sheet === r.book.book_id} onSave={save} onOpenTakes={toggleTakes} onToast={flash} onSignal={signal} />
               </div>
             ))}
             {!reels.length && !loading && (

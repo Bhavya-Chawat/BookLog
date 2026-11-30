@@ -12,7 +12,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { coverPalette } from '../utils/colors';
 import { Book3D, DogEar } from '../components/Dogs';
 import { ShareToFriend } from '../components/social';
-import { deleteEntry, getBookDetails, getBookReviews, getReadersNow, getRecommendations, removeShelf, setShelf } from '../services/api';
+import { deleteEntry, getBookDetails, getBookReviews, getPrediction, getReadersNow, getRecommendations, removeShelf, setShelf } from '../services/api';
 
 const SHELVES = [
   { id: 'want_to_read', label: 'Want to read', icon: Bookmark },
@@ -53,6 +53,7 @@ const BookDetailsPage = () => {
   const [listOpen, setListOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [readers, setReaders] = useState(null);
+  const [guess, setGuess] = useState(null);
   const heroRef = useRef(null);
   const { scrollYProgress } = useScroll({ target: heroRef, offset: ['start start', 'end start'] });
   const coverY = useTransform(scrollYProgress, [0, 1], ['0%', '18%']);
@@ -64,7 +65,9 @@ const BookDetailsPage = () => {
     setSimilar(recs);
     setReviews(await getBookReviews(b.book_id));
     getReadersNow(b.book_id).then(setReaders).catch(() => setReaders(null));
-  }, [title]);
+    setGuess(null);
+    if (currentUser && !b.my_entries.length) getPrediction(b.book_id).then(setGuess).catch(() => {});
+  }, [title, currentUser]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -188,6 +191,26 @@ const BookDetailsPage = () => {
               <span className="label">average from<br />{book.ratings_count?.toLocaleString() || 0} ratings</span>
             </div>
 
+            {guess && (
+              <p className="mt-4 text-[14px]">
+                Expected rating from you: <b className="font-semibold">{guess.rating.toFixed(1)}★</b>
+                <span className="text-text-muted">
+                  {guess.source === 'model'
+                    ? ` · from your taste model, still learning (${guess.learned_from} ratings)`
+                    : ' · the community average, until your taste model does better than it'}
+                </span>
+              </p>
+            )}
+
+            {book.themes?.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 mt-4">
+                <span className="label" title="Found by comparing the book's text with a description of each theme">Themes (found by NLP)</span>
+                {book.themes.map((t) => (
+                  <Link key={t} to={`/search?mode=feeling&q=${encodeURIComponent(t)}`} className="label px-2.5 py-1 rounded-full border border-border hover:border-text-main">{t}</Link>
+                ))}
+              </div>
+            )}
+
             {/* Actions */}
             <div className="flex flex-wrap items-center gap-2 mt-8">
               <NeoButton size="lg" onClick={requireLogin(() => { setEditing(null); setLogOpen(true); })}>
@@ -305,10 +328,10 @@ const BookDetailsPage = () => {
               <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.6, ease: EASE }} className="overflow-hidden">
                 <div className="grid md:grid-cols-4 gap-6 py-6 text-[13px]">
                   {[
-                    ['01', 'Candidates', `Books that share at least one genre with “${book.title}”.`],
-                    ['02', 'Friends', 'Count people you follow who logged each one.'],
-                    ['03', 'Score', '5 × shared genres + 3 × avg rating + 2 × ln(1 + ratings) + 2 × friends who read it.'],
-                    ['04', 'Rank', 'Show the top 10, computed live in PostgreSQL.'],
+                    ['01', 'Meaning', 'A local language model turns each book’s description and public reviews into a vector.'],
+                    ['02', 'Closest', `The 40 books whose vectors are closest to “${book.title}”.`],
+                    ['03', 'Nudge', 'A small bonus for higher ratings, more ratings and friends who read it.'],
+                    ['04', 'Rank', 'Show the top 10. Without vectors, shared genres are used instead.'],
                   ].map(([n, t, d]) => (
                     <div key={n}>
                       <p className="display-num text-4xl text-accent-red">{n}</p>
@@ -327,7 +350,7 @@ const BookDetailsPage = () => {
               ))}
             </div>
           ) : (
-            <Empty title="No matches">No other books share a genre with this one yet.</Empty>
+            <Empty title="No matches">No similar books found yet.</Empty>
           )}
         </section>
       </div>

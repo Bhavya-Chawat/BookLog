@@ -65,6 +65,7 @@ const BookCard = ({ book, showScore = false, colorScheme, source, index, classNa
           ) : null}
         </div>
         <p className="caps opacity-75 mt-1 line-clamp-1">{book.authors?.length ? book.authors.join(', ') : 'Unknown author'}</p>
+        {book.newly_added && <p className="inline-block mt-2 rounded-full bg-text-main text-bg-base text-[10px] px-2.5 py-1 caps">Found online · just added</p>}
         {book.reason && (
           <div className="mt-3 rounded-[18px] bg-blush px-4 py-3">
             <p className="caps text-[10px]">Why this pick</p>

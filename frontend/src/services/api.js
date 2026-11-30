@@ -46,7 +46,12 @@ export const getMoods = () => data(api.get('/discover/moods'));
 export const getRandomBook = (genre) => data(api.get('/discover/random', { params: genre ? { genre } : {} }));
 export const getBookOfTheDay = () => data(api.get('/discover/today'));
 export const getCatalogueStats = () => data(api.get('/discover/stats'));
-export const getFlips = (mode = 'for_you', genre) => data(api.get('/flips', { params: { mode, ...(genre ? { genre } : {}) } }));
+export const getFlips = (mode = 'for_you', genre, exclude = []) =>
+  data(api.get('/flips', { params: { mode, ...(genre ? { genre } : {}), ...(exclude.length ? { exclude: exclude.slice(-300).join(',') } : {}) } }));
+// what the reader did in the feed; the taste model learns from it
+export const sendFeedEvent = (bookId, action) => api.post('/flips/events', { book_id: bookId, action }).catch(() => {});
+export const searchByFeeling = (q, filters = {}) => data(api.get('/discover/feeling', { params: { q, ...filters } }));
+export const getPrediction = (bookId) => data(api.get(`/books/${bookId}/prediction`));
 export const getBookTakes = (bookId) => data(api.get(`/books/${bookId}/takes`));
 export const postTake = (bookId, text, vibe) => data(api.post('/takes', { book_id: bookId, text, vibe }));
 export const likeTake = (takeId) => data(api.post(`/takes/${takeId}/like`));
@@ -129,6 +134,7 @@ export const sendChatMessage = (content, sessionId) => data(api.post('/chat/mess
 // ---------------- Admin ----------------
 export const admin = {
   analytics: () => data(api.get('/admin/analytics')),
+  ml: () => data(api.get('/admin/ml')),
   insights: (params) => data(api.get('/admin/insights', { params })),
   audit: (table) => data(api.get('/admin/audit', { params: table ? { table } : {} })),
   reports: (status = 'open') => data(api.get('/admin/reports', { params: { status } })),

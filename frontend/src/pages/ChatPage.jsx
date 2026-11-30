@@ -110,7 +110,7 @@ const ChatPage = () => {
             {messages.length === 0 && (
               <div className="text-center py-10">
                 <p className="font-serif text-[clamp(2rem,4vw,3.4rem)] leading-[1] mb-3">What do you <span className="text-accent-red">feel</span> like reading?</p>
-                <p className="text-text-muted mb-8">Every suggestion comes from the BookLog catalogue, so nothing is made up.</p>
+                <p className="text-text-muted mb-8">Every card is a real book in the catalogue. Ask for one we don't have and it is looked up on Open Library and added.</p>
                 <div className="flex flex-wrap justify-center gap-2">
                   {EXAMPLES.map((ex) => (
                     <button key={ex} onClick={() => send(ex)} className="h-10 px-4 rounded-full border border-border text-[13px] hover:bg-text-main hover:text-bg-base transition-colors">
@@ -135,7 +135,7 @@ const ChatPage = () => {
                 )}
               </div>
             ))}
-            {sending && <div className="flex items-center gap-2 label"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Searching the catalogue…</div>}
+            {sending && <div className="flex items-center gap-2 label"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Looking for your book…</div>}
             <div ref={bottom} />
           </div>
           <div className="border-t border-border p-3 md:p-4">

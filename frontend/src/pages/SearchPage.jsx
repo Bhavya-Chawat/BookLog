@@ -5,7 +5,7 @@ import { ArrowUpRight, Check, Plus, X } from 'lucide-react';
 import BookCard from '../components/BookCard';
 import { cn } from '../components/NeoButton';
 import { EASE, ErrorBox, Page, Select, Tabs } from '../components/ui';
-import { followAuthor, getGenres, getLanguages, searchBooks, unfollowAuthor } from '../services/api';
+import { followAuthor, getGenres, getLanguages, searchBooks, searchByFeeling, unfollowAuthor } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 
 const SUGGESTIONS = ['hary poter', 'tolkein', 'dystopian', 'agatha christy', 'sapiens', 'murakami', 'pride prejudice'];
@@ -43,6 +43,7 @@ const SearchPage = () => {
   const genre = params.get('genre') || '';
   const language = params.get('language') || '';
   const minRating = params.get('min_rating') || '';
+  const feeling = params.get('mode') === 'feeling';
   const hasFilters = !!(genre || language || minRating);
 
   const { currentUser, loginWithGoogle } = useAuth();
@@ -72,18 +73,22 @@ const SearchPage = () => {
 
   // Live search: typing updates ?q= after a short pause
   useEffect(() => {
-    const id = setTimeout(() => { if (input.trim() !== q) setParam('q', input.trim()); }, 260);
+    const id = setTimeout(() => { if (input.trim() !== q) setParam('q', input.trim()); }, feeling ? 700 : 260);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [input]);
+  }, [input, feeling]);
 
   useEffect(() => {
-    if (!q.trim() && !hasFilters) { setSearched(false); setResults({ books: [], authors: [], genres: [] }); return undefined; }
+    if (feeling ? q.trim().length < 3 : !q.trim() && !hasFilters) { setSearched(false); setResults({ books: [], authors: [], genres: [] }); return undefined; }
     let live = true;
     setLoading(true);
     setError(null);
     const t0 = performance.now();
-    searchBooks(q, { genre: genre || undefined, language: language || undefined, min_rating: minRating || undefined })
+    const filters = { genre: genre || undefined, language: language || undefined, min_rating: minRating || undefined };
+    const request = feeling
+      ? searchByFeeling(q, filters).then((books) => ({ books, authors: [], genres: [] }))
+      : searchBooks(q, filters);
+    request
       .then((data) => {
         if (!live) return;
         setResults(data);
@@ -92,10 +97,10 @@ const SearchPage = () => {
         if (!data.books.length && data.authors.length) setTab('authors');
         else setTab('books');
       })
-      .catch(() => live && setError('Search failed. Please try again.'))
+      .catch((e) => live && setError(e?.response?.data?.detail || 'Search failed. Please try again.'))
       .finally(() => live && setLoading(false));
     return () => { live = false; };
-  }, [q, genre, language, minRating, hasFilters, currentUser]);
+  }, [q, genre, language, minRating, hasFilters, currentUser, feeling]);
 
   const toggleFollow = async (author) => {
     if (!currentUser) { loginWithGoogle(); return; }
@@ -113,9 +118,13 @@ const SearchPage = () => {
   return (
     <Page>
       <div className="flex justify-between border-t border-border pt-3 mb-8">
-        <span className="label">( Search ) titles, authors, genres or ISBN</span>
+        <span className="flex gap-2">
+          {[['', 'Title or author'], ['feeling', 'By feeling']].map(([m, l]) => (
+            <button key={l} onClick={() => setParam('mode', m)} aria-pressed={feeling === !!m} className={cn('h-8 px-3.5 rounded-full border text-[12px]', feeling === !!m ? 'bg-text-main text-bg-base border-text-main' : 'border-border hover:border-text-main')}>{l}</button>
+          ))}
+        </span>
         <span className="label tabular-nums">
-          {loading ? 'Searching…' : searched ? `${total} results${ms !== null ? ` · ${ms} ms` : ''}` : 'Spelling mistakes allowed'}
+          {loading ? 'Searching…' : searched ? `${total} results${ms !== null ? ` · ${ms} ms` : ''}` : feeling ? 'Describe it, e.g. a sad but hopeful story during a war' : 'Spelling mistakes allowed'}
         </span>
       </div>
 
@@ -156,7 +165,7 @@ const SearchPage = () => {
           {[4.5, 4, 3.5, 3].map((r) => <option key={r} value={r}>{r}+ stars</option>)}
         </Select>
         {hasFilters && (
-          <button className="label !text-accent-red text-left sm:text-center" onClick={() => setParams(q ? { q } : {}, { replace: true })}>Clear filters</button>
+          <button className="label !text-accent-red text-left sm:text-center" onClick={() => setParams({ ...(q && { q }), ...(feeling && { mode: 'feeling' }) }, { replace: true })}>Clear filters</button>
         )}
       </div>
 
@@ -179,7 +188,7 @@ const SearchPage = () => {
         {searched && !loading && total === 0 && !error && (
           <div className="py-20 text-center">
             <p className="font-serif text-5xl">Nothing matched.</p>
-            <p className="text-text-muted mt-3">Check the spelling or use fewer words. Small typos are handled automatically.</p>
+            <p className="text-text-muted mt-3">{feeling ? 'Try removing a filter.' : 'Check the spelling or use fewer words. Small typos are handled automatically.'}</p>
           </div>
         )}
 
