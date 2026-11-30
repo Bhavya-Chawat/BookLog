@@ -38,9 +38,14 @@ fi
 if [ "$(psql -d "$DB" -tAc "SELECT count(*) FROM information_schema.columns WHERE table_name = 'book' AND column_name = 'rating_sum'")" = "0" ]; then
     psql -q -v ON_ERROR_STOP=1 -d "$DB" -f "$HERE/../db/migrations/006_rating_sum.sql"
 fi
+# NLP and taste-model tables
+if [ "$(psql -d "$DB" -tAc "SELECT to_regclass('public.user_model') IS NULL")" = "t" ]; then
+    psql -q -v ON_ERROR_STOP=1 -d "$DB" -f "$HERE/../db/migrations/007_intelligence.sql"
+fi
 echo "Restored $FILE into '$DB': $(psql -d "$DB" -tAc 'SELECT count(*) FROM book') books, $(psql -d "$DB" -tAc 'SELECT count(*) FROM users') users"
 
 if [ -x "$HERE/../venv/bin/python" ] && [ -f "$HERE/../.env" ]; then
+    DATABASE_URL="postgresql://booklog_app@localhost:5432/$DB" "$HERE/../venv/bin/python" "$HERE/fix_wrong_descriptions.py" apply
     DATABASE_URL="postgresql://booklog_app@localhost:5432/$DB" "$HERE/../venv/bin/python" "$HERE/sync_neo4j.py" || echo "Neo4j not rebuilt (is it running?). Run backend/scripts/sync_neo4j.py later."
 else
     echo "Next: set up backend/venv and backend/.env, then run backend/scripts/sync_neo4j.py to rebuild Neo4j."

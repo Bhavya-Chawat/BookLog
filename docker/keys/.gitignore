@@ -1,0 +1,3 @@
+# put booklog-firebase-key.json here (on Windows, setup.bat does it for you)
+*
+!.gitignore

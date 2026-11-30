@@ -1,0 +1,15 @@
+# nothing secret and nothing built goes into an image
+**/.env
+docker/settings.env
+docker/keys
+**/*firebase*key*.json
+**/*firebase-adminsdk*.json
+.git
+docs
+backups
+backend/venv
+**/__pycache__
+frontend/node_modules
+frontend/dist
+database/booklog.dump
+database/booklog.sql

@@ -1,4 +1,4 @@
-# BookLog setup for Windows. Run it through setup.bat. It is safe to run again.
+# The normal (no Docker) setup. Run it through setup.bat and choose 1. It is safe to run again.
 #
 #   1. Checks that Python, Node.js and PostgreSQL are installed
 #   2. Creates backend/.env and asks for the Neo4j password, MongoDB URL and OpenAI key
@@ -10,44 +10,37 @@
 #   5. Neo4j: rebuilds the graph from PostgreSQL
 #   6. Checks MongoDB, the Firebase key and the OpenAI key, and lists what is still missing
 #
-# Options (for setup.ps1 itself):
+# Options (setup.bat passes them on):
 #   -DemoData    also add 16 demo readers with sample activity (otherwise you are asked)
 #   -SkipNeo4j   don't rebuild the Neo4j graph
 #   -PgPort 5433 PostgreSQL listens on another port
 param([switch]$DemoData, [switch]$SkipNeo4j, [int]$PgPort = 5432)
 
 $ErrorActionPreference = 'Continue'
-$Root    = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Root    = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $Backend = Join-Path $Root 'backend'
 $EnvFile = Join-Path $Backend '.env'
 $Venv    = Join-Path $Backend 'venv\Scripts\python.exe'
-$Todo    = New-Object System.Collections.ArrayList
+. (Join-Path $Root 'setup\common.ps1')
 
-function Step($m) { Write-Host "`n== $m" -ForegroundColor Cyan }
-function Ok($m)   { Write-Host "   OK   $m" -ForegroundColor Green }
-function Warn($m) { Write-Host "   TODO $m" -ForegroundColor Yellow; [void]$Todo.Add($m) }
-function Fail($m) { Write-Host "   FAIL $m" -ForegroundColor Red; [void]$Todo.Add("Fix: $m") }
-function Ask($prompt, $default = '') {
-    try { $a = Read-Host -Prompt "   $prompt" } catch { $a = '' }   # no console: use the default
-    if ($a) { return $a.Trim() } else { return $default }
-}
-
-function Get-EnvValue($name) {
-    if (-not (Test-Path $EnvFile)) { return '' }
-    $line = Get-Content $EnvFile | ForEach-Object { $_.TrimStart([char]0xFEFF) } | Where-Object { $_ -match "^\s*$name=" } | Select-Object -First 1
-    if ($line) { return ($line -replace "^\s*$name=", '').Trim() } else { return '' }
-}
-function Set-EnvValue($name, $value) {
-    $lines = @(Get-Content $EnvFile)
-    if ($lines | Where-Object { $_ -match "^\s*$name=" }) {
-        $lines = $lines | ForEach-Object { if ($_ -match "^\s*$name=") { "$name=$value" } else { $_ } }
-    } else { $lines += "$name=$value" }
-    [IO.File]::WriteAllLines($EnvFile, [string[]]$lines, (New-Object Text.UTF8Encoding($false)))
-}
 function Test-Port($port) {
     $c = New-Object Net.Sockets.TcpClient
     try { return $c.ConnectAsync('localhost', $port).Wait(1500) -and $c.Connected } catch { return $false } finally { $c.Close() }
 }
+
+Write-Host @'
+
+ NORMAL SETUP: have these ready
+   - Installed: Python 3.10+, Node.js 20.19+ (LTS), PostgreSQL 15+,
+     Neo4j Desktop and MongoDB Community Server
+     (during PostgreSQL's install, write down the "postgres" password)
+   - Neo4j Desktop: create a database, give it a password, press Start
+   - Optional: the Firebase key file (sign-in) and an OpenAI key (chatbot)
+
+ Setup asks for each value as it goes. Press Enter to skip optional ones.
+ Your answers are saved in backend\.env, which never goes to GitHub.
+ It does not delete an existing database, its users or their activity.
+'@
 
 # ---------------------------------------------------------------- prerequisites
 Step 'Checking what is installed'
@@ -80,19 +73,20 @@ if (-not (Test-Path $EnvFile)) {
     Copy-Item (Join-Path $Backend '.env.example') $EnvFile
     Ok 'created from .env.example'
 } else { Ok 'exists; only empty values are asked for' }
-if (-not (Get-EnvValue 'NEO4J_PASSWORD')) {
+if (-not (Get-EnvValue $EnvFile 'NEO4J_PASSWORD')) {
     $v = Ask 'Neo4j password (the one you gave your Neo4j database; Enter to skip for now)'
-    if ($v) { Set-EnvValue 'NEO4J_PASSWORD' $v; Ok 'Neo4j password saved' }
-    else { Warn 'NEO4J_PASSWORD is empty in backend/.env. Add it, then run setup again.' }
+    if ($v) { Set-EnvValue $EnvFile 'NEO4J_PASSWORD' $v; Ok 'Neo4j password saved' }
+    else { Warn 'NEO4J_PASSWORD is empty in backend/.env. Add it, then run setup.bat again.' }
 }
-if (-not (Get-EnvValue 'MONGO_URL')) {
+if (-not (Get-EnvValue $EnvFile 'MONGO_URL')) {
     $v = Ask 'MongoDB URL (Enter for a local MongoDB: mongodb://localhost:27017)' 'mongodb://localhost:27017'
-    Set-EnvValue 'MONGO_URL' $v; Ok "MONGO_URL = $v"
+    Set-EnvValue $EnvFile 'MONGO_URL' $v; Ok "MONGO_URL = $v"
 }
-if (-not (Get-EnvValue 'OPENAI_API_KEY')) {
-    $v = Ask 'OpenAI API key for the chatbot (Enter to skip; everything else works without it)'
-    if ($v) { Set-EnvValue 'OPENAI_API_KEY' $v; Ok 'OpenAI key saved' }
-}
+Step 'OpenAI key (chatbot, optional)'
+Request-OpenAIKey $EnvFile
+
+Step 'Firebase key file (sign-in, optional)'
+Request-FirebaseKey $Root
 
 # ---------------------------------------------------------------- python + node
 Step 'Python packages (backend/venv)'
@@ -127,7 +121,7 @@ if (-not $env:PGPASSWORD) {
 }
 function Sql($db, $sql) { & $psql -d $db -tAqc $sql }
 if ((Sql 'postgres' 'SELECT 1') -ne '1') {
-    Fail "could not log in as postgres on localhost:$PgPort. Wrong password, or PostgreSQL is not running. Run setup again."
+    Fail "could not log in as postgres on localhost:$PgPort. Wrong password, or PostgreSQL is not running. Run setup.bat again."
 } else {
     $pgOk = $true
     Ok "logged in as postgres on localhost:$PgPort"
@@ -169,14 +163,19 @@ END $$;
     }
     # exact rating totals and the reading-goal date rule; adds a column, keeps all data
     if ((Sql 'booklog' "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'book' AND column_name = 'rating_sum'") -eq '0') {
-        & $psql -d booklog -q -v ON_ERROR_STOP=1 -f (Join-Path $Backend 'db\migrations_rating_sum.sql') | Out-Null
+        & $psql -d booklog -q -v ON_ERROR_STOP=1 -f (Join-Path $Backend 'db\migrations\006_rating_sum.sql') | Out-Null
         if ($LASTEXITCODE -eq 0) { Ok 'rating totals added' } else { Fail '006_rating_sum.sql failed' }
     }
+    # NLP vectors and the self-learning taste model; only adds tables
+    if ((Sql 'booklog' "SELECT to_regclass('public.user_model') IS NULL") -eq 't') {
+        & $psql -d booklog -q -v ON_ERROR_STOP=1 -f (Join-Path $Backend 'db\migrations\007_intelligence.sql') | Out-Null
+        if ($LASTEXITCODE -eq 0) { Ok 'NLP and taste-model tables added' } else { Fail '007_intelligence.sql failed' }
+    }
     # booklog_app needs a password, because PostgreSQL on Windows asks for one
-    if ((Get-EnvValue 'DATABASE_URL') -notmatch 'booklog_app:[^@]+@') {
+    if ((Get-EnvValue $EnvFile 'DATABASE_URL') -notmatch 'booklog_app:[^@]+@') {
         $appPw = -join ((48..57) + (97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
         Sql 'postgres' "ALTER ROLE booklog_app WITH LOGIN PASSWORD '$appPw'" | Out-Null
-        Set-EnvValue 'DATABASE_URL' "postgresql://booklog_app:$appPw@localhost:$PgPort/booklog"
+        Set-EnvValue $EnvFile 'DATABASE_URL' "postgresql://booklog_app:$appPw@localhost:$PgPort/booklog"
         Ok 'booklog_app password set and saved in backend/.env'
     } else { Ok 'DATABASE_URL in backend/.env already has a password' }
 
@@ -193,14 +192,25 @@ END $$;
 }
 Remove-Item Env:PGPASSWORD, Env:PGHOST, Env:PGPORT, Env:PGUSER -ErrorAction SilentlyContinue
 
+# ---------------------------------------------------------------- nlp
+Step 'NLP book vectors'
+if ($pgOk -and (Test-Path $Venv)) {
+    # a few curated books had text from the wrong Wikipedia page; only those are changed
+    & $Venv (Join-Path $Backend 'scripts\fix_wrong_descriptions.py') apply
+    if ($LASTEXITCODE -ne 0) { Fail 'fix_wrong_descriptions.py failed' }
+    Write-Host '   building vectors for new books (the first run downloads a small model and takes 15 minutes or more)...'
+    & $Venv (Join-Path $Backend 'scripts\build_nlp.py')
+    if ($LASTEXITCODE -eq 0) { Ok 'book vectors ready' } else { Fail 'build_nlp.py failed (search by feeling stays off until it succeeds)' }
+}
+
 # ---------------------------------------------------------------- neo4j
 Step 'Neo4j'
-$neoPort = if ((Get-EnvValue 'NEO4J_URI') -match ':(\d+)\s*$') { [int]$Matches[1] } else { 7687 }
+$neoPort = if ((Get-EnvValue $EnvFile 'NEO4J_URI') -match ':(\d+)\s*$') { [int]$Matches[1] } else { 7687 }
 if ($SkipNeo4j) { Ok 'skipped (-SkipNeo4j)' }
 elseif (-not (Test-Port $neoPort)) {
-    Warn "Neo4j is not running on localhost:$neoPort. Start your database in Neo4j Desktop (password = NEO4J_PASSWORD in backend/.env), then run setup again."
-} elseif (-not (Get-EnvValue 'NEO4J_PASSWORD')) {
-    Warn 'Neo4j is running, but NEO4J_PASSWORD is empty in backend/.env. Add it and run setup again.'
+    Warn "Neo4j is not running on localhost:$neoPort. Start your database in Neo4j Desktop (password = NEO4J_PASSWORD in backend/.env), then run setup.bat again."
+} elseif (-not (Get-EnvValue $EnvFile 'NEO4J_PASSWORD')) {
+    Warn 'Neo4j is running, but NEO4J_PASSWORD is empty in backend/.env. Add it and run setup.bat again.'
 } elseif ($pgOk -and (Test-Path $Venv)) {
     Write-Host '   rebuilding the graph from PostgreSQL (about a minute)...'
     & $Venv (Join-Path $Backend 'scripts\sync_neo4j.py')
@@ -209,7 +219,7 @@ elseif (-not (Test-Port $neoPort)) {
 
 # ---------------------------------------------------------------- mongo, firebase, openai
 Step 'MongoDB'
-$mongo = Get-EnvValue 'MONGO_URL'
+$mongo = Get-EnvValue $EnvFile 'MONGO_URL'
 if ($mongo -match '^mongodb\+srv://') {
     if ($mongo -match '<|USER:PASSWORD') { Warn 'MONGO_URL in backend/.env still has a placeholder.' }
     else { Ok 'using MongoDB Atlas (Atlas > Network Access must allow your IP)' }
@@ -218,17 +228,20 @@ if ($mongo -match '^mongodb\+srv://') {
     else { Warn 'MongoDB is not running on localhost:27017. Install MongoDB Community Server, or start the "MongoDB" service in services.msc.' }
 } else { Warn 'MONGO_URL is empty in backend/.env.' }
 
-Step 'Firebase service account key (sign-in)'
-if (Test-Path (Join-Path $Root 'booklog-firebase-key.json')) { Ok 'found booklog-firebase-key.json' }
-else { Warn 'booklog-firebase-key.json is missing from the project folder. Without it nobody can sign in (browsing still works). See docs/SETUP.md, step 4.' }
-
-Step 'OpenAI key (chatbot)'
-if (Get-EnvValue 'OPENAI_API_KEY') { Ok 'set' } else { Warn 'OPENAI_API_KEY is empty in backend/.env (only the chatbot needs it).' }
-
 Write-Host "`n=================================================" -ForegroundColor Cyan
-if ($Todo.Count -eq 0) { Write-Host 'All set. Double-click run.bat to start BookLog.' -ForegroundColor Green }
+if ($Todo.Count -eq 0) { Write-Host 'All set.' -ForegroundColor Green }
 else {
     Write-Host 'Setup finished. Still to do:' -ForegroundColor Yellow
     $i = 1; foreach ($t in $Todo) { Write-Host "  $i. $t"; $i++ }
-    Write-Host "`nThen run run.bat. docs/SETUP.md explains each step." -ForegroundColor Yellow
+    Write-Host 'Fix these, then run setup.bat again (choose 1).' -ForegroundColor Yellow
 }
+Write-Host @'
+
+ Next:
+   1. Start your database in Neo4j Desktop.
+   2. Double-click run.bat. The website opens at http://localhost:5173
+      (all three databases: http://localhost:8000/health)
+   3. To become admin: sign in on the website once, then run in this folder:
+      backend\venv\Scripts\python.exe backend\scripts\make_admin.py your_username
+   Keys: run setup.bat again to add a missing one, or edit backend\.env.
+'@

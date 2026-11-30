@@ -7,7 +7,7 @@ venv/
 backend/scripts/.openlibrary_cache/
 backend/.env
 backups/
-.claude/
 database/booklog.dump
 database/booklog.sql
 docs/
+docker/settings.env
