@@ -4,17 +4,20 @@ A social book diary and recommendation system. Log books with ratings and review
 
 *DBMS course project (CD252IA), Department of ISE, RV College of Engineering, by Archit Patil and Bhavya Chawat.*
 
+**Run it two ways:** a normal install, or everything in Docker. Both start with one file, `setup.bat`, which asks which you want. See [Setup](#setup).
+
 **Stack:** PostgreSQL 15+ (main database) · Neo4j 5 (social graph) · MongoDB (documents and logs) · FastAPI (Python) · React 19 + Vite + Tailwind · Firebase Auth (Google sign-in) · OpenAI (chatbot)
 
 ## Documentation
 
 | Document | What's in it |
 |---|---|
-| **This README** | What BookLog is, how to install and run it, the scripts, tests and backups |
+| **This README** | What BookLog is, both ways to install and run it, keys, data, machine learning, scripts, tests and backups |
+| **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)** ([PDF](docs/BookLog_User_Guide.pdf)) | Every page and option, the admin panel and how it works, for users and presentations |
 | **[docs/SETUP.md](docs/SETUP.md)** | Step-by-step setup on Windows from a fresh clone, demo data, troubleshooting |
 | **[docs/FEATURES.md](docs/FEATURES.md)** | Every feature in detail, what each database stores and why, triggers, row-level security, the sync outbox, the admin analytics SQL, demo data and the API list |
-| [database/README.md](database/README.md) | The catalogue snapshot that `setup.bat` restores |
-| http://localhost:8000/docs | Interactive API docs (while the API is running) |
+| [database/README.md](database/README.md) | The catalogue snapshot that setup restores |
+| http://localhost:8000/docs | Interactive API docs while the API is running (Docker: port 8010) |
 
 ## Features at a glance
 
@@ -22,13 +25,20 @@ A social book diary and recommendation system. Log books with ratings and review
 - **Diary**: half-star ratings, reviews, likes and re-reads. **Shelves** (Want to Read, Reading Now), **yearly reading goal**, **ranked lists** you can re-order.
 - **Social**: follow readers and authors, activity feed, people you may know, taste match % and steps apart (Neo4j), likes, comments, **direct messages**, notifications.
 - **Flips**: swipe through books and leave short **takes** (MongoDB).
+- **NLP** ([nlp.py](backend/app/nlp.py)): a local language model (`BAAI/bge-small-en-v1.5`) turns each book's description and public reviews into a vector. It powers **search by feeling**, "You might also like", **theme tags** (Slow burn, Found family, Dark atmosphere…) and the chatbot. Build once with `backend/scripts/build_nlp.py` (both setups do this).
+- **Self-learning taste model** ([taste.py](backend/app/taste.py)): no advance training. Each new rating is first predicted, then learned (online Bayesian linear regression). A second model learns interest from hearts, ratings, re-reads, shelves, lists, followed authors, favourite genres, review likes and feed behaviour. **Admin → Machine learning** explains it with live numbers and compares its running error with "just use the average rating". **Safeguard:** a reader sees their model's prediction (and it steers their feed) only while it has been closer than the average on their own earlier ratings; otherwise the average is used. Ratings that existed before this feature are not used.
+- **Learning feed** ([feed_service.py](backend/app/services/feed_service.py)): Flips "For you" learns from saves, opens, long looks and quick skips (Thompson sampling), explores with every 4th book, doesn't repeat books and says why each was picked.
+- **Chatbot**: finds books by meaning. If you ask for a book we don't have, it looks it up on [Open Library](https://openlibrary.org), adds it to the database and shows its card (at most 10 new books per reader per day).
+- **Speed test** ([benchmark.py](backend/scripts/benchmark.py), [results](backend/benchmarks/results.md)): indexes and materialized views measured on 2,000,000 generated ratings.
+- **Data fix**: 14 curated books had text from the wrong Wikipedia page. `backend/scripts/fix_wrong_descriptions.py apply` corrects them (both setups run it; run it after `seed_from_csv.py` too).
+- **Search by feeling filters**: genre, language and minimum rating also work when searching by meaning.
 - **Moods**: every book is tagged Dark, Cosy, Funny, Tense, Inspiring… (rules + trigger in SQL), and Explore filters by mood.
 - **Explore**, home page discovery, a reader quiz, and **Year in books** stats for every reader.
 - **Recommendations** from five sources, each with a reason. A **chatbot** that can only suggest books that really exist in the database.
 - **Admin**: catalogue editing, moderation, audit log, roles, sync status, and **Analytics** by time frame (most read books, genres, authors, readers, ratings, goals, funnel…) with a SQL button on every section.
 - Privacy enforced **in the database**: private diaries use PostgreSQL row-level security.
 
-Full details: [docs/FEATURES.md](docs/FEATURES.md).
+Full details: the [user guide](docs/USER_GUIDE.md) and [docs/FEATURES.md](docs/FEATURES.md).
 
 ## The three databases
 
@@ -44,11 +54,15 @@ PostgreSQL triggers write every follow, rating and account deletion into a `sync
 
 ```
 BookLog/
-├── setup.bat / setup.ps1        setup on Windows from a fresh clone (safe to re-run)
-├── run.bat                      start the API and the website
+├── setup.bat                    the one setup: asks normal or Docker, then guides you (safe to re-run)
+├── run.bat                      start BookLog (asks which version if both are set up; also stops Docker)
+├── setup/                       the setup steps: setup.ps1 (menu), normal.ps1, docker.ps1, common.ps1
+├── docker-compose.yml           the Docker version: website, API and the three databases
+├── docker/                      Dockerfiles; settings.env (your OpenAI key) and keys/ stay out of Git
 ├── booklog-firebase-key.json    Firebase service-account key (you add it; never committed)
-├── docs/
+├── docs/                        guides (docs/reports/ stays out of Git)
 │   ├── SETUP.md                 setup guide
+│   ├── USER_GUIDE.md, .pdf      user guide
 │   └── FEATURES.md              features and databases, in detail
 ├── data/                        source data
 │   ├── data.csv                         original catalogue
@@ -66,6 +80,8 @@ BookLog/
 │   │   ├── graph.py             Neo4j queries
 │   │   ├── mongo.py             MongoDB collections and helpers
 │   │   ├── sync_worker.py       outbox worker (PostgreSQL → Neo4j / MongoDB)
+│   │   ├── nlp.py, taste.py     meaning vectors and themes; self-learning taste model
+│   │   ├── learner.py           background worker that keeps both up to date
 │   │   ├── routes/              HTTP endpoints
 │   │   └── services/            the logic and SQL (book, discover, diary, list, social,
 │   │                            user, reels, chat, admin, insights = admin analytics)
@@ -73,41 +89,175 @@ BookLog/
 │   │   ├── schema.sql           base schema (the ER diagram)
 │   │   ├── migrations/          002 phase 2 (tables, triggers, RLS, views), 003 app role, 004 report role,
 │   │   │                        005 mood tags (TAG / BOOK_TAG, rules, trigger),
-│   │   │                        006 exact rating totals
+│   │   │                        006 exact rating totals,
+│   │   │                        007 NLP vectors and taste model
 │   │   └── demo_queries.sql     live database demo for presentations
 │   ├── scripts/                 every runnable script (see the table below)
-│   └── tests/test_api.py        end-to-end API test (100 checks)
+│   ├── benchmarks/              speed test results
+│   └── tests/                   test_api.py (end to end) and test_features.py (NLP, learning, chatbot)
 └── frontend/
     └── src/
         ├── pages/               one file per page (Home, Explore, Flips, Book, Library, Lists,
         │                        Feed, People, Profile, Stats, Messages, Chat, Quiz, Settings, Admin…)
-        ├── components/          shared UI, modals, cards, AdminInsights (analytics tab)
+        ├── components/          shared UI, modals, cards, AdminInsights and AdminML (admin tabs)
         ├── contexts/            signed-in user
         ├── services/api.js      API client
         └── firebase.js          Firebase web config
 ```
 
-## Setup on Windows
+## Setup
 
-**Full step-by-step guide: [docs/SETUP.md](docs/SETUP.md).** In short:
+There is **one setup file, `setup.bat`**. Double-click it and choose:
 
-1. Install Python 3.10+, Node.js 20.19+ (LTS), PostgreSQL 15+, Neo4j Desktop and MongoDB Community Server. Start a Neo4j instance.
-2. Put the Firebase service-account key in the repo root as `booklog-firebase-key.json` (or use your own Firebase project; see the guide).
-3. Double-click **`setup.bat`**. It asks for your Neo4j password, MongoDB URL, OpenAI key (optional) and `postgres` password, installs the packages, restores the catalogue (24,884 books, 16,156 authors, mood tags) **with no users or activity**, creates the `booklog_app` role and rebuilds Neo4j. If a `booklog` database already exists it is left exactly as it is. Safe to re-run.
-4. Double-click **`run.bat`**: the API on http://localhost:8000 and the website on http://localhost:5173. http://localhost:8000/health should show all three databases `true`.
+| | **1. Normal setup** | **2. Docker setup** |
+|---|---|---|
+| Best for | Developing, and looking inside your own databases | Running it on a new computer with the least work |
+| You install | Python 3.10+, Node.js 20.19+ (LTS), PostgreSQL 15+, Neo4j Desktop, MongoDB Community Server | Docker Desktop only |
+| You type | Neo4j password, MongoDB address, `postgres` password | No database passwords |
+| Website | http://localhost:5173 | http://localhost:5175 |
+| Health check | http://localhost:8000/health | http://localhost:8010/health |
+| Data | In the databases installed on your PC | In Docker volumes on your PC |
 
-**Make yourself an admin.** Sign in on the website once, then:
+The two keep **separate data** and use different ports, so one computer can have both. Setup explains every step on screen, is safe to run again, and ends by saying what is still missing.
+
+### Get the project
+Install [Git](https://git-scm.com/download/win) and run the command below, or on GitHub press **Code → Download ZIP** and extract it.
+
+```powershell
+git clone https://github.com/Bhavya-Chawat/BookLog.git
+```
+
+### Option 1: normal setup (Windows)
+
+1. Install Python (tick **Add python.exe to PATH**), Node.js, PostgreSQL (write down the `postgres` password), Neo4j Desktop and MongoDB Community Server (as a service).
+2. In Neo4j Desktop, create a database, give it a password and press **Start**.
+3. Double-click **`setup.bat`** and type **1**. It asks, in this order, for:
+   | Question | What to enter |
+   |---|---|
+   | Neo4j password | The password from step 2 |
+   | MongoDB URL | Enter for a local MongoDB, or a MongoDB Atlas URL (asked only if not saved) |
+   | OpenAI API key | Paste it, or Enter to skip |
+   | Firebase key file | Drag the file into the window, or Enter to skip |
+   | `postgres` password | From installing PostgreSQL |
+   | Demo readers | `y` for 16 sample readers (asked only when there are none), Enter for none |
+
+   It installs the packages, restores the catalogue (24,884 books) **with no users or activity**, prepares the NLP data (15 minutes or more the first time) and builds the Neo4j graph. An existing `booklog` database is not recreated or emptied; only missing upgrades and data fixes are applied.
+4. Double-click **`run.bat`** (start your Neo4j database first). Two windows open; close them to stop.
+
+**Become admin:** sign in on the website once, then run this in the project folder and reload.
 
 ```powershell
 backend\venv\Scripts\python.exe backend\scripts\make_admin.py your_username
 ```
 
-Reload the site and the **Admin** page appears in the menu. For sample readers, see *Demo data* in the guide.
+More detail and options: [docs/SETUP.md](docs/SETUP.md).
+
+### Option 2: Docker setup
+
+You do **not** need Python, Node.js or any database. You need Docker Desktop, the project folder, internet for the first run, and several GB of free disk space (the minimum memory has not been tested).
+
+1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/). If it asks, turn on WSL 2 and restart. Open it and wait until it is running.
+2. Double-click **`setup.bat`** and type **2**. It walks through five steps:
+   1. checks Docker (and starts Docker Desktop if it is closed);
+   2. asks for the **Firebase key file** (drag it into the window, or skip);
+   3. asks for an **OpenAI key** (paste, or skip);
+   4. asks whether to add **sample readers**;
+   5. downloads, builds and starts everything, waits until all three databases answer, opens the website and prints what to do next.
+3. **First run only:** the data for search by meaning is built in the background and can take half an hour or more. Until it finishes, those searches cover only part of the catalogue. To watch: `docker compose logs -f nlp`.
+
+**Later:** double-click **`run.bat`** and choose to start or stop the Docker version. It may need internet because it checks the images.
+
+**Become admin:** sign in once, then:
+
+```powershell
+docker compose exec api python scripts/make_admin.py your_username
+```
+
+**What runs inside Docker**
+
+| Part | Job |
+|---|---|
+| `web` | The website |
+| `api` | The BookLog server |
+| `postgres`, `neo4j`, `mongo` | The three databases |
+| `prepare` | Gets the data ready at every start, then exits |
+| `nlp` | Builds the data for search by meaning, then exits |
+
+**macOS / Linux (not tested):** the `.bat` files are for Windows. Copy `docker/settings.env.example` to `docker/settings.env`, put the Firebase key in `docker/keys/`, then run `docker compose up -d --build`. Stop with `docker compose down`.
+
+### Keys: what they are and where they go
+
+| Key | Needed for | Normal setup | Docker setup |
+|---|---|---|---|
+| **Firebase key** `booklog-firebase-key.json` | Signing in | Project folder, next to `setup.bat` | Same place on Windows (setup copies it into `docker/keys/`). macOS / Linux: `docker/keys/` |
+| **OpenAI API key** | Chatbot only | `backend/.env`, line `OPENAI_API_KEY=` | `docker/settings.env`, line `OPENAI_API_KEY=` |
+
+Setup asks for both and puts them in the right place, so you don't have to edit files. To add a skipped key, run `setup.bat` again. To **change** a saved OpenAI key, edit the file above, then restart (`run.bat`).
+
+- **Getting the Firebase key:** ask the project owners to send it privately. Or use your own Firebase project: enable Google sign-in, add a Web app and copy its settings into `frontend/src/firebase.js`, then *Project settings → Service accounts → Generate new private key*. The key and `firebase.js` must belong to the same project.
+- **Getting an OpenAI key:** platform.openai.com → API keys (billing needed). Chatting spends the key owner's credits, so everyone should use their own.
+- **Without keys**, browsing and searching still work. The chatbot needs sign-in as well as an OpenAI key.
+- Neither file is stored in GitHub. The Firebase key gives powerful access to the Firebase project: share it only with people you fully trust, never in a public ZIP.
+
+### Where your data is, and when it is deleted
+
+**Normal setup:** your data is in the PostgreSQL, MongoDB and Neo4j installed on your PC. Closing BookLog or running setup again doesn't delete it.
+
+**Docker:** an *image* is the packaged software, a *container* is a running copy of it, and a *volume* is the storage that holds the database data (`booklog_pgdata`, `booklog_neo4jdata`, `booklog_mongodata`).
+
+| What you do | Is Docker data kept? |
+|---|---|
+| Close the browser or the setup window | Yes (BookLog keeps running) |
+| Quit Docker Desktop or shut down the PC | Yes |
+| Stop with `run.bat` (or `docker compose down`) | Yes |
+| Delete only the images | Yes (they are rebuilt or downloaded again) |
+| `docker compose down -v` | **No, erased** |
+| Delete the `booklog_...` volumes | **No, erased** |
+| Reset or purge Docker's data, remove volumes with a cleanup command, or uninstall Docker | Treat it as **lost** |
+
+Data doesn't move between the normal and Docker versions, or to another person's computer.
 
 ### Looking at the data
-- **PostgreSQL**: in pgAdmin, open *Servers → PostgreSQL → Databases → booklog → Schemas → public → Tables*. Right-click a table → *View/Edit Data*, or use *Tools → Query Tool* for SQL.
-- **MongoDB**: in Compass, connect to `mongodb://localhost:27017` and open the `booklog` database.
-- **Neo4j**: in Neo4j Desktop, open the instance with *Neo4j Browser* and run `MATCH (u:User)-[r]->(x) RETURN u, r, x LIMIT 100`.
+
+| | Normal setup | Docker setup (passwords work only for these local containers) |
+|---|---|---|
+| PostgreSQL | pgAdmin: *Servers → PostgreSQL → Databases → booklog* | pgAdmin: `localhost:5442`, database `booklog`, user `postgres`, password `booklog-local-postgres` |
+| MongoDB | Compass: `mongodb://localhost:27017` | Compass: `mongodb://localhost:27018` |
+| Neo4j | Neo4j Desktop → *Neo4j Browser* | http://localhost:7475, connect to `bolt://localhost:7690`, user `neo4j`, password `booklog-local-neo4j` |
+
+In Neo4j, try `MATCH (u:User)-[r]->(x) RETURN u, r, x LIMIT 100`.
+
+## Machine learning: seeing it work
+
+**Admin → Machine learning** explains every part and shows live numbers: books with meaning data, themes, ratings and signals learned, the model's error against the community average, and, for each reader, whether predictions come from their model or the average.
+
+Real learning needs real activity. For a demonstration, `taste_demo.py` gives one account **120 made-up ratings** that love one genre and dislike another (default: Fantasy and Romance; change with `--likes` and `--dislikes`). Sign in once first, and keep BookLog running.
+
+Docker:
+
+```powershell
+docker compose exec api python scripts/taste_demo.py your_username
+```
+
+Normal setup (this changes your real data, so back it up first; see *Backup and restore*):
+
+```powershell
+backend\venv\Scripts\python.exe backend\scripts\taste_demo.py your_username --my-real-database
+```
+
+The ratings count in your diary, reading goal, book averages and recommendations. To remove them:
+
+```powershell
+docker compose exec api python scripts/taste_demo.py your_username --remove
+```
+
+```powershell
+backend\venv\Scripts\python.exe backend\scripts\taste_demo.py your_username --remove --my-real-database
+```
+
+Removal needs the record the script saves in `backups/`, so keep it. It restores book averages and goals and resets that reader's model; their own star ratings are learned again, but other past activity (shelves, hearts and so on) is not replayed.
+
+**Say they are test ratings when you present them.** They show that the model can learn a pattern, not how accurate it is for real readers.
 
 ## Scripts
 
@@ -118,6 +268,10 @@ Everything runnable lives in `backend/scripts/`. Run the scripts from the repo r
 | `make_admin.py <username> [role]` | Makes an account admin (or `moderator` / `reader`) | After you first sign in |
 | `seed_demo_users.py` | Adds 16 demo readers with ~18 months of activity in PostgreSQL and MongoDB. `--reset` rebuilds them, `--remove` deletes them (real accounts are never touched). | Optional; setup asks (default no) |
 | `fill_user.py <username>` | Gives a real account a demo history: ~30 diary entries, shelves, goals, 2 lists, a circle of demo readers (both ways), takes and messages. `--reset` rebuilds it. | Before a demo, after signing in once |
+| `build_nlp.py` | Builds the meaning vectors and themes; can be stopped and run again | Both setups run it |
+| `fix_wrong_descriptions.py apply` | Fixes 14 books that had text from the wrong page | Both setups run it |
+| `taste_demo.py <username>` | Adds (or `--remove`s) made-up ratings to show the model learning | See *Machine learning* |
+| `benchmark.py` | Speed test with and without indexes and materialized views; results in `backend/benchmarks/results.md` | Optional |
 | `sync_neo4j.py` | Rebuilds the whole Neo4j graph from PostgreSQL | After restoring a backup, or if Neo4j was wiped |
 | `fix_curated_books.py` | `apply` corrects the 178 curated classics (real authors, years, descriptions) from `data/curated_books_fix.json`; `fetch` re-downloads from Open Library; `csv` rewrites the CSV | Only for a database built with `seed_from_csv.py`; the snapshot is already corrected |
 | `seed_from_csv.py` | **Drops and recreates** the database schema, runs the migrations and loads the CSVs in `data/` | Building the database from scratch instead of the snapshot |
@@ -136,7 +290,7 @@ backend\venv\Scripts\python.exe backend\scripts\seed_demo_users.py --reset
 
 ## Tests
 
-The end-to-end test acts as several temporary users (Firebase is replaced by a test header), checks 100 things across all three databases and deletes its users at the end. It runs against a **copy** of the database, so your real data is untouched.
+The end-to-end test acts as several temporary users (Firebase is replaced by a test header), checks 104 things across all three databases and deletes its users at the end. It runs against a **copy** of the database, so your real data is untouched.
 
 ```powershell
 New-Item -ItemType Directory -Force backups | Out-Null; & "C:\Program Files\PostgreSQL\18\bin\pg_dump.exe" -U postgres -Fc -f backups\booklog_test.dump booklog
@@ -156,7 +310,9 @@ Then run it with `DATABASE_URL` pointing at `booklog_test` (same as in `.env`, w
 $env:DATABASE_URL = "postgresql://booklog_app:<password>@localhost:5432/booklog_test"; backend\venv\Scripts\python.exe backend\tests\test_api.py
 ```
 
-It should end with `ALL 100 CHECKS PASSED`. The test expects a database without the demo readers. If you copied it after seeding, remove them first with `seed_demo_users.py --remove --no-mongo <test database URL>`.
+It should end with `ALL 104 CHECKS PASSED`. The test expects a database without the demo readers. If you copied it after seeding, remove them first with `seed_demo_users.py --remove --no-mongo <test database URL>`.
+
+`backend\tests\test_features.py` tests the NLP, learning, safeguard, feed and chatbot (with a stand-in for OpenAI, so no credits are used). Run it the same way against a `booklog_test` copy that already has book vectors, with `$env:MONGO_DB = "booklog_test"` set too.
 
 **Live database demo** for presentations (joins, aggregation, fuzzy search, constraints, triggers, RLS, outbox, materialized views, cascades; rolls everything back):
 
@@ -172,13 +328,15 @@ It should end with `ALL 100 CHECKS PASSED`. The test expects a database without 
 New-Item -ItemType Directory -Force backups | Out-Null; & "C:\Program Files\PostgreSQL\18\bin\pg_dump.exe" -U postgres -Fc --no-owner --no-privileges -f backups\booklog.dump booklog
 ```
 
-To restore on another computer, create the `booklog` database there and restore with `pg_restore --no-owner --no-privileges -d booklog <file>`, then run migrations 003 and 004 (`psql -f backend\db\migrations\003_app_role.sql`, same for 004). (`setup.bat` only restores the catalogue snapshot from the zip, never a backup.) Use `-f` with a file, as above; piping `pg_dump` output through PowerShell corrupts non-English text.
+To restore on another computer, create the `booklog` database there and restore with `pg_restore --no-owner --no-privileges -d booklog <file>`, then run migrations 003 and 004 (`psql -f backend\db\migrations\003_app_role.sql`, same for 004). (Setup only restores the catalogue snapshot from the zip, never a backup.) These commands are for the normal setup. Use `-f` with a file, as above; piping `pg_dump` output through PowerShell corrupts non-English text.
 
 **macOS / Linux:** `sh backend/scripts/backup.sh` writes `backups/booklog-<date>.dump`; `sh backend/scripts/restore.sh <file>` restores it, re-creates the roles and rebuilds Neo4j.
 
 Neo4j never needs a backup, because it is rebuilt from PostgreSQL. MongoDB holds takes, messages and chat history; back it up with `mongodump` (or Compass export) if you need them.
 
 ## Setup on macOS / Linux
+
+These steps are for a normal (non-Docker) install. For Docker, see *Option 2* above.
 
 ```bash
 brew install postgresql@15 neo4j && brew tap mongodb/brew && brew install mongodb-community
@@ -214,6 +372,11 @@ cd frontend && npm install && npm run dev
 
 | Problem | Fix |
 |---|---|
+| Setup says Docker is not installed or not running | Install or open Docker Desktop, wait until it is running, then run `setup.bat` again. |
+| Docker could not start BookLog | Check internet and free disk space; run `docker compose logs`. |
+| Docker: a port is already in use | The Docker version needs ports 5175, 8010, 5442, 7475, 7690 and 27018. Stop whatever uses them. |
+| Docker: search by meaning gives few results | The first-time build is still running: `docker compose logs -f nlp`. |
+| Docker: sign-in doesn't work | Put the Firebase key in the project folder and run `setup.bat` (choose 2) again. |
 | `/health` shows `"neo4j": false` | Start the instance in Neo4j Desktop; check `NEO4J_PASSWORD` in `backend/.env`. |
 | `/health` shows `"mongodb": false` | Start the **MongoDB** Windows service (`services.msc`), or check `MONGO_URL`. |
 | API window says port 8000 is in use | Another program is on port 8000. Find it with `Get-NetTCPConnection -LocalPort 8000` and stop that process. |
@@ -224,7 +387,7 @@ cd frontend && npm install && npm run dev
 
 ## Security notes
 
-Never commit `backend/.env` (database, Neo4j and OpenAI secrets) or `booklog-firebase-key.json`. Both are in `.gitignore`. Each person keeps their own copy.
+Never commit `backend/.env` (database, Neo4j and OpenAI secrets), `docker/settings.env` (OpenAI key), `booklog-firebase-key.json` (also its copy in `docker/keys/`) or anything in `backups/`. All are ignored by Git, and no secret is built into the Docker images. Check before sharing a ZIP of your own folder. The database passwords in `docker-compose.yml` are only for the local containers, whose ports are open to your own computer only.
 
 ## Design
 

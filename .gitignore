@@ -9,5 +9,5 @@ backend/.env
 backups/
 database/booklog.dump
 database/booklog.sql
-docs/
+docs/reports/
 docker/settings.env
