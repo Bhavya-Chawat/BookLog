@@ -122,18 +122,10 @@ Full details: the [user guide](docs/USER_GUIDE.md) and [docs/FEATURES.md](docs/F
 
 ## The three databases
 
-```mermaid
-%%{init: {'theme':'base','themeVariables':{'primaryColor':'#F6DADD','primaryTextColor':'#C42B20','primaryBorderColor':'#C42B20','lineColor':'#C42B20','secondaryColor':'#AFD8FB','tertiaryColor':'#F3F3E9','fontFamily':'Inter Tight, sans-serif'}}}%%
-flowchart LR
-    B["Browser<br/>React"] --> A["API<br/>FastAPI"]
-    F["Firebase<br/>Google sign-in"] -.-> B
-    A -.->|checks the sign-in| F
-    A --> P[("PostgreSQL<br/>source of truth")]
-    A --> N[("Neo4j<br/>social graph")]
-    A --> M[("MongoDB<br/>takes, chats, logs")]
-    P -->|outbox worker| N
-    P -->|outbox worker| M
-```
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/images/story/map-mobile.svg">
+  <img src="docs/images/story/map.svg" alt="The browser (React) signs in with Google through Firebase and talks to the API (FastAPI), which checks the sign-in. The API uses PostgreSQL (the source of truth), Neo4j (the social graph) and MongoDB (takes, chats and logs). An outbox worker copies changes from PostgreSQL to Neo4j and MongoDB." width="100%">
+</picture>
 
 | Database | Stores | Why |
 |---|---|---|
