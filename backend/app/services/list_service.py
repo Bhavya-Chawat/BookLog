@@ -5,6 +5,7 @@ from fastapi import HTTPException
 
 from app.database import db
 from app.services.book_service import BOOK_CARD
+from app.services.diary_service import _book_exists
 
 LIST_SUMMARY = """
     l.list_id, l.name, l.description, l.is_public, l.created_at, l.updated_at,
@@ -74,13 +75,15 @@ def create_list(viewer, name, description=None, is_public=True, book_ids=None):
     name = (name or "").strip()
     if not name:
         raise HTTPException(400, "List name is required")
+    book_ids = list(dict.fromkeys(book_ids or []))  # drop repeats, keep the order
     with db.cursor() as cur:
         cur.execute(
             "INSERT INTO list (user_id, name, description, is_public) VALUES (%s, %s, %s, %s) RETURNING list_id",
             (viewer.user_id, name[:200], (description or "").strip() or None, is_public),
         )
         list_id = cur.fetchone()["list_id"]
-        for pos, book_id in enumerate(book_ids or [], start=1):
+        for pos, book_id in enumerate(book_ids, start=1):
+            _book_exists(cur, book_id)  # raising rolls the whole list back
             cur.execute("INSERT INTO list_book (list_id, book_id, position) VALUES (%s, %s, %s)",
                         (list_id, book_id, pos))
     return get_list(list_id)
@@ -105,6 +108,7 @@ def delete_list(viewer, list_id):
 def add_book(viewer, list_id, book_id):
     with db.cursor() as cur:
         _own_list(cur, viewer, list_id)
+        _book_exists(cur, book_id)
         cur.execute(
             """
             INSERT INTO list_book (list_id, book_id, position)

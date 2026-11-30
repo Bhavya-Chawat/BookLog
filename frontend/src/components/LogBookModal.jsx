@@ -4,7 +4,8 @@ import NeoButton, { cn } from './NeoButton';
 import { ErrorBox, Field, Input, Modal, StarInput, TextArea } from './ui';
 import { errorMessage, logBook, updateEntry } from '../services/api';
 
-const today = () => new Date().toISOString().slice(0, 10);
+// local date (toISOString alone gives the UTC date, a day off around midnight)
+const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
 /**
  * Log a book (new diary entry) or edit an existing entry.
@@ -28,8 +29,12 @@ const LogBookModal = ({ open, onClose, book, entry, onSaved }) => {
   }, [open, entry]);
 
   const save = async () => {
-    setSaving(true);
     setError(null);
+    if (dateRead && dateRead > today()) {
+      setError("Date read can't be in the future.");
+      return;
+    }
+    setSaving(true);
     try {
       const fields = { rating, review_text: review || null, date_read: dateRead || null, is_liked: liked };
       const saved = entry

@@ -34,6 +34,10 @@ psql -q -v ON_ERROR_STOP=1 -d "$DB" -f "$HERE/../db/migrations/004_report_role.s
 if [ "$(psql -d "$DB" -tAc "SELECT to_regclass('public.mood_rule') IS NULL")" = "t" ]; then
     psql -q -v ON_ERROR_STOP=1 -d "$DB" -f "$HERE/../db/migrations/005_mood_tags.sql"
 fi
+# exact rating totals: only for backups made before migration 006
+if [ "$(psql -d "$DB" -tAc "SELECT count(*) FROM information_schema.columns WHERE table_name = 'book' AND column_name = 'rating_sum'")" = "0" ]; then
+    psql -q -v ON_ERROR_STOP=1 -d "$DB" -f "$HERE/../db/migrations/006_rating_sum.sql"
+fi
 echo "Restored $FILE into '$DB': $(psql -d "$DB" -tAc 'SELECT count(*) FROM book') books, $(psql -d "$DB" -tAc 'SELECT count(*) FROM users') users"
 
 if [ -x "$HERE/../venv/bin/python" ] && [ -f "$HERE/../.env" ]; then

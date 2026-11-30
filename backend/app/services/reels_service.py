@@ -5,7 +5,8 @@ A take is a short note about a book (a fun fact, a hot take, a mood) stored as
 a document in MongoDB (`book_takes`). Takes are public, like comments on a
 post: everyone sees who said what. The one exception comes from PostgreSQL:
 takes by a private account (`users.is_private`) are shown only to that
-person and the people who follow them (`user_follow`). Book data always comes
+person and to followers they follow back (`user_follow`). Following is
+instant, so following back is how a private account lets someone in. Book data always comes
 from PostgreSQL.
 """
 import random
@@ -33,13 +34,14 @@ def _following(viewer):
 
 
 def _hidden(viewer):
-    """Private accounts whose takes this viewer may not see (they don't follow them)."""
+    """Private accounts whose takes this viewer may not see (they don't follow each other)."""
     with db.cursor() as cur:
         cur.execute(
             """SELECT u.user_id FROM users u
                WHERE u.is_private
                  AND u.user_id <> %(me)s
-                 AND NOT EXISTS (SELECT 1 FROM user_follow f WHERE f.follower_id = %(me)s AND f.followee_id = u.user_id)""",
+                 AND NOT (EXISTS (SELECT 1 FROM user_follow f WHERE f.follower_id = %(me)s AND f.followee_id = u.user_id)
+                          AND EXISTS (SELECT 1 FROM user_follow b WHERE b.follower_id = u.user_id AND b.followee_id = %(me)s))""",
             {"me": viewer.user_id if viewer else -1},
         )
         return [r["user_id"] for r in cur.fetchall()]
@@ -185,7 +187,7 @@ def _get(take_id):
 def toggle_like(viewer, take_id):
     doc = _get(take_id)
     if doc["user_id"] in _hidden(viewer):
-        raise HTTPException(404, "Take not found")  # a private account you don't follow
+        raise HTTPException(404, "Take not found")  # a private account that hasn't followed you back
     liked = viewer.user_id in doc.get("likes", [])
     mongo.get_db().book_takes.update_one(
         {"_id": doc["_id"]}, {"$pull" if liked else "$addToSet": {"likes": viewer.user_id}}

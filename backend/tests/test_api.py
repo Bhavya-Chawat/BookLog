@@ -107,6 +107,8 @@ with TestClient(app) as c:
     check(goal["books_finished"] == 1 and goal["percent"] == 10, "reading goal progress updated by trigger")
     r = c.patch(f"/diary/{e1['entry_id']}", json={"rating": 5}, headers=as_(A))
     check(r.json()["rating"] == 5, "edit diary entry")
+    r = c.patch(f"/diary/{e1['entry_id']}", json={"is_liked": None}, headers=as_(A))
+    check(r.status_code == 200 and r.json()["is_liked"], "null is_liked is ignored")
     r = c.patch(f"/diary/{e1['entry_id']}", json={"rating": 1}, headers=as_(B))
     check(r.status_code == 404, "cannot edit someone else's entry")
     e_b = c.post("/diary", json={"book_id": bid, "rating": 4, "review_text": "Good"}, headers=as_(B)).json()
@@ -135,6 +137,10 @@ with TestClient(app) as c:
     others = [b["book_id"] for b in c.get("/search", params={"q": "agatha christie"}).json()["books"][:3]]
     lst = c.post("/lists", json={"name": "Cosy mysteries", "book_ids": others}, headers=as_(A)).json()
     check([b["position"] for b in lst["books"]] == [1, 2, 3], "list created with ranked books")
+    r = c.post("/lists", json={"name": "Bad", "book_ids": [999999999]}, headers=as_(A))
+    check(r.status_code == 404, "list with an unknown book rejected")
+    r = c.post(f"/lists/{lst['list_id']}/books", json={"book_id": 999999999}, headers=as_(A))
+    check(r.status_code == 404, "adding an unknown book rejected")
     lst = c.put(f"/lists/{lst['list_id']}/order", json={"book_ids": others[::-1]}, headers=as_(A)).json()
     check([b["book_id"] for b in lst["books"]] == others[::-1], "list re-ranked (deferred unique constraint)")
     lst = c.delete(f"/lists/{lst['list_id']}/books/{others[0]}", headers=as_(A)).json()
@@ -257,8 +263,10 @@ with TestClient(app) as c:
     tid = tk.json()["take_id"]
     check(c.post("/takes", json={"book_id": bid, "text": "x", "vibe": "nope"}, headers=as_(C)).status_code == 422, "unknown vibe rejected")
     check(c.post("/takes", json={"book_id": bid, "text": "hi"}).status_code == 401, "posting needs sign-in")
-    seen_b = c.get(f"/books/{bid}/takes", headers=as_(B)).json()   # Bob follows Cara
-    check([t["take_id"] for t in seen_b] == [tid], "followers see a private account's take")
+    check(c.get(f"/books/{bid}/takes", headers=as_(B)).json() == [], "following a private account is not enough to see its takes")
+    c.post(f"/users/{bob}/follow", headers=as_(C))   # Cara follows Bob back
+    seen_b = c.get(f"/books/{bid}/takes", headers=as_(B)).json()
+    check([t["take_id"] for t in seen_b] == [tid], "followed-back followers see a private account's take")
     check(c.get(f"/books/{bid}/takes", headers=as_(A)).json() == [], "non-followers don't see a private account's take")
     check(c.get(f"/books/{bid}/takes").json() == [], "anonymous readers don't see a private account's take")
     fol = c.get("/flips", params={"mode": "following"}, headers=as_(B)).json()

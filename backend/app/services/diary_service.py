@@ -82,6 +82,8 @@ def get_entry(entry_id):
 def update_entry(viewer, entry_id, fields: dict):
     allowed = {"rating", "review_text", "date_read", "is_liked"}
     fields = {k: v for k, v in fields.items() if k in allowed}
+    if fields.get("is_liked", False) is None:
+        del fields["is_liked"]  # the column is NOT NULL; null means "leave as it is"
     if "review_text" in fields:
         fields["review_text"] = (fields["review_text"] or "").strip() or None
     if not fields:
@@ -155,6 +157,7 @@ def set_shelf(viewer, book_id, status):
 def remove_shelf(viewer, book_id):
     with db.cursor() as cur:
         cur.execute("DELETE FROM shelf WHERE user_id = %s AND book_id = %s", (viewer.user_id, book_id))
+    mongo.clear_recommendations(viewer.user_id)
 
 
 def get_shelves(user_id, viewer_id):

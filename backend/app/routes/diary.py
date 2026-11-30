@@ -1,9 +1,10 @@
 """Diary entries, shelves, reading goals, review likes / comments / reports."""
-from datetime import date
-from typing import Literal, Optional
+from datetime import date, timedelta
+from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
+from pydantic_core import PydanticCustomError
 
 from app.deps import Viewer, viewer_optional, viewer_required
 from app.services import diary_service
@@ -13,18 +14,28 @@ router = APIRouter(tags=["diary"])
 Rating = Optional[float]
 
 
+def _not_future(d: Optional[date]) -> Optional[date]:
+    # one day of slack for readers in time zones ahead of the server
+    if d is not None and d > date.today() + timedelta(days=1):
+        raise PydanticCustomError("date_in_future", "Date read can't be in the future")
+    return d
+
+
+DateRead = Annotated[Optional[date], AfterValidator(_not_future)]
+
+
 class EntryIn(BaseModel):
     book_id: int
     rating: Rating = Field(None, ge=0.5, le=5, multiple_of=0.5)
     review_text: Optional[str] = Field(None, max_length=10000)
-    date_read: Optional[date] = None
+    date_read: DateRead = None
     is_liked: bool = False
 
 
 class EntryPatch(BaseModel):
     rating: Rating = Field(None, ge=0.5, le=5, multiple_of=0.5)
     review_text: Optional[str] = Field(None, max_length=10000)
-    date_read: Optional[date] = None
+    date_read: DateRead = None
     is_liked: Optional[bool] = None
 
 

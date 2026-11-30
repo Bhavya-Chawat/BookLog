@@ -167,6 +167,11 @@ END $$;
         & $psql -d booklog -q -v ON_ERROR_STOP=1 -f (Join-Path $Backend 'db\migrations\005_mood_tags.sql') | Out-Null
         if ($LASTEXITCODE -eq 0) { Ok 'mood tags added' } else { Fail '005_mood_tags.sql failed' }
     }
+    # exact rating totals and the reading-goal date rule; adds a column, keeps all data
+    if ((Sql 'booklog' "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'book' AND column_name = 'rating_sum'") -eq '0') {
+        & $psql -d booklog -q -v ON_ERROR_STOP=1 -f (Join-Path $Backend 'db\migrations_rating_sum.sql') | Out-Null
+        if ($LASTEXITCODE -eq 0) { Ok 'rating totals added' } else { Fail '006_rating_sum.sql failed' }
+    }
     # booklog_app needs a password, because PostgreSQL on Windows asks for one
     if ((Get-EnvValue 'DATABASE_URL') -notmatch 'booklog_app:[^@]+@') {
         $appPw = -join ((48..57) + (97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })

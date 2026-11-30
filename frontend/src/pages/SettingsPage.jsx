@@ -83,7 +83,7 @@ const SettingsPage = () => {
               {LANGUAGES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
             </Select>
           </Field>
-          <Toggle checked={form.is_private} onChange={(v) => setForm({ ...form, is_private: v })} label="Private account (only you see your diary, shelves and reading goal; only your followers see your takes on Flips)" />
+          <Toggle checked={form.is_private} onChange={(v) => setForm({ ...form, is_private: v })} label="Private account (only you see your diary, shelves and reading goal; only followers you follow back see your takes on Flips)" />
         </Card>
 
         <Card>

@@ -315,7 +315,8 @@ export const Toggle = ({ checked, onChange, label }) => (
 // ---------------------------------------------------------------------
 const AVATAR_TONES = ['#E33529', '#2B6786', '#C42B20', '#D96A8E', '#5A8FB3'];
 
-export const Avatar = ({ username = '?', size = 'w-10 h-10 text-lg' }) => {
+export const Avatar = ({ username: name, size = 'w-10 h-10 text-lg' }) => {
+  const username = name || '?'; // null when a graph node has no name yet
   const tone = AVATAR_TONES[[...username].reduce((a, c) => a + c.charCodeAt(0), 0) % AVATAR_TONES.length];
   return (
     <span className={cn('inline-flex items-center justify-center rounded-full font-display text-white uppercase flex-shrink-0', size)} style={{ background: tone }}>

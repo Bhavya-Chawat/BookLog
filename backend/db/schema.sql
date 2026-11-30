@@ -15,9 +15,8 @@
 --   * user_follow and author_follow back the existing "follow a friend" and
 --     "follow an author" features (not drawn in the ER diagram yet).
 --
--- Tables for v2 features (LIST, LIST_BOOK, COMMENT, TAG, BOOK_TAG,
--- READING_GOAL, USER_GENRE) are created here so the schema matches the ER
--- diagram, but the application does not use them yet.
+-- LIST, LIST_BOOK, COMMENT, TAG, BOOK_TAG, READING_GOAL and USER_GENRE are
+-- created here; the files in migrations/ extend them (run those afterwards).
 --
 -- Run:  psql -d booklog -f backend/db/schema.sql
 -- =====================================================================
@@ -137,7 +136,7 @@ CREATE TABLE author_follow (
 );
 
 -- ---------------------------------------------------------------------
--- v2 tables (schema only, not used by the app yet)
+-- Lists, comments, goals and favourite genres
 -- ---------------------------------------------------------------------
 CREATE TABLE user_genre (
     user_id   INT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,

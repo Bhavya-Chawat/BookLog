@@ -265,6 +265,15 @@ def suggestions(viewer):
                 {"me": viewer.user_id},
             )
             rows = cur.fetchall()
+    # a User node made by a follow before its user record synced has no username yet
+    missing = [r["user_id"] for r in rows if not r.get("username")]
+    if missing:
+        with db.cursor() as cur:
+            cur.execute("SELECT user_id, username FROM users WHERE user_id = ANY(%s)", (missing,))
+            names = {u["user_id"]: u["username"] for u in cur.fetchall()}
+        for r in rows:
+            r["username"] = r.get("username") or names.get(r["user_id"])
+        rows = [r for r in rows if r["username"]]  # deleted accounts
     for r in rows:
         try:
             r["match_percent"] = graph.taste_match(viewer.user_id, r["user_id"])["match_percent"]

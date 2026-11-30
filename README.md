@@ -72,7 +72,8 @@ BookLog/
 │   ├── db/                      SQL only
 │   │   ├── schema.sql           base schema (the ER diagram)
 │   │   ├── migrations/          002 phase 2 (tables, triggers, RLS, views), 003 app role, 004 report role,
-│   │   │                        005 mood tags (TAG / BOOK_TAG, rules, trigger)
+│   │   │                        005 mood tags (TAG / BOOK_TAG, rules, trigger),
+│   │   │                        006 exact rating totals
 │   │   └── demo_queries.sql     live database demo for presentations
 │   ├── scripts/                 every runnable script (see the table below)
 │   └── tests/test_api.py        end-to-end API test (100 checks)

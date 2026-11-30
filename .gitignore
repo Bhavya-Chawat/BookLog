@@ -10,3 +10,4 @@ backups/
 .claude/
 database/booklog.dump
 database/booklog.sql
+docs/
