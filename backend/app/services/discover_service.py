@@ -6,9 +6,11 @@ Reading stats read diary_entry under row-level security, so a private diary
 returns nothing to other readers.
 """
 import datetime
+import math
 
 from fastapi import HTTPException
 
+from app import nlp
 from app.database import db
 from app.services.book_service import BOOK_CARD
 from app.services.user_service import _user_by_username
@@ -77,6 +79,39 @@ def genre_index():
             """
         )
         return cur.fetchall()
+
+
+def search_by_feeling(query, limit=24, genre=None, language=None, min_rating=None):
+    """Natural-language search by meaning: "a sad but hopeful story during a war"."""
+    ids, _, _ = nlp.vectors()
+    if not len(ids):
+        raise HTTPException(503, "Search by feeling isn't ready: run backend/scripts/build_nlp.py")
+    filters, params = [], {}
+    if genre:
+        filters.append("%(genre)s = ANY(bs.genres)")
+        params["genre"] = genre
+    if language:
+        filters.append("bs.language = %(language)s")
+        params["language"] = language
+    if min_rating is not None:
+        filters.append("bs.avg_rating >= %(rating)s")
+        params["rating"] = min_rating
+    only = None
+    if filters:  # filter first, so the closest matches are taken from the books that qualify
+        with db.cursor() as cur:
+            cur.execute(f"""SELECT bs.book_id FROM book_summary bs
+                            WHERE bs.cover_url IS NOT NULL AND {" AND ".join(filters)}""", params)
+            only = [r["book_id"] for r in cur.fetchall()]
+    sims = dict(nlp.nearest(nlp.embed_query(query), limit * 3, only=only))
+    with db.cursor() as cur:
+        cur.execute(f"SELECT {CARD} FROM book_summary bs WHERE bs.book_id = ANY(%s) AND bs.cover_url IS NOT NULL",
+                    (list(sims),))
+        rows = cur.fetchall()
+    # meaning first; a small nudge towards books many people rated
+    rows.sort(key=lambda r: -(sims[r["book_id"]] + 0.006 * math.log1p(r["ratings_count"])))
+    for r in rows:
+        r["similarity"] = round(sims[r["book_id"]], 3)
+    return rows[:limit]
 
 
 def mood_index():

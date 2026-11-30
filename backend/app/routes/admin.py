@@ -5,7 +5,7 @@ from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from app import sync_worker
+from app import sync_worker, taste
 from app.deps import Viewer, admin_required, moderator_required
 from app.services import admin_service, insights_service
 
@@ -141,6 +141,18 @@ def insights(
 ):
     """Analytics for a time frame; each section includes the SQL that produced it."""
     return insights_service.insights(range, start, end)
+
+
+@router.get("/model")
+def model(viewer: Viewer = Depends(admin_required)):
+    """Self-learning model: running accuracy against "just use the average"."""
+    return taste.accuracy()
+
+
+@router.get("/ml")
+def ml(viewer: Viewer = Depends(admin_required)):
+    """The "Machine learning" tab: book vectors, themes, learning queue and each reader's model."""
+    return taste.overview()
 
 
 @router.get("/audit")

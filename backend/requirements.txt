@@ -8,3 +8,6 @@ neo4j
 pymongo
 openai
 httpx
+
+numpy
+fastembed

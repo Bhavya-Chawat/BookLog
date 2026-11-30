@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app import mongo
+from app import mongo, taste
 from app.deps import Viewer, viewer_optional, viewer_required
 from app.services import book_service, diary_service
 
@@ -63,6 +63,12 @@ def similar(title: str, viewer: Optional[Viewer] = Depends(viewer_optional)):
 @router.get("/books/{book_id}/reviews")
 def reviews(book_id: int, viewer: Optional[Viewer] = Depends(viewer_optional)):
     return diary_service.get_book_reviews(book_id)
+
+
+@router.get("/books/{book_id}/prediction")
+def prediction(book_id: int, viewer: Viewer = Depends(viewer_required)):
+    """What the reader's own self-learning model expects them to rate this book (or null)."""
+    return taste.predict_rating(viewer.user_id, book_id)
 
 
 @router.get("/recommendations")

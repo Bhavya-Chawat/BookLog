@@ -3,10 +3,11 @@ Catalogue: search, book pages, author pages, trending and recommendations.
 All queries are parameterised SQL against PostgreSQL.
 """
 import glob
+import math
 import os
 import re
 
-from app import graph, mongo
+from app import graph, mongo, nlp
 from app.database import db
 
 # Columns returned for a book card
@@ -210,7 +211,9 @@ def get_book_details(title: str, viewer=None):
                    p.name          AS publisher,
                    (SELECT status FROM shelf s WHERE s.book_id = b.book_id AND s.user_id = app_user_id()) AS shelf_status,
                    ARRAY(SELECT t.name FROM book_tag bt JOIN tag t USING (tag_id)
-                         WHERE bt.book_id = b.book_id AND t.tag_type = 'mood' ORDER BY t.name) AS moods
+                         WHERE bt.book_id = b.book_id AND t.tag_type = 'mood' ORDER BY t.name) AS moods,
+                   ARRAY(SELECT t.name FROM book_tag bt JOIN tag t USING (tag_id)
+                         WHERE bt.book_id = b.book_id AND t.tag_type = 'theme' ORDER BY t.name) AS themes
             FROM book_summary bs
             JOIN book b USING (book_id)
             LEFT JOIN publisher p USING (publisher_id)
@@ -259,7 +262,30 @@ def get_book_details(title: str, viewer=None):
 
 
 def get_similar_books(title: str):
-    """Books sharing genres with the given book, boosted by rating, popularity and friends who read them."""
+    """
+    Books that feel alike (closest meaning vectors), nudged by rating and by
+    friends who read them. Until the vectors are built: shared genres.
+    """
+    with db.cursor() as cur:
+        cur.execute("SELECT book_id FROM book WHERE title = %s", (title,))
+        src = cur.fetchone()
+    vector = nlp.vector_of(src["book_id"]) if src else None
+    if vector is not None:
+        close = dict(nlp.nearest(vector, 40, exclude=[src["book_id"]]))
+        with db.cursor() as cur:
+            cur.execute(
+                f"""SELECT {BOOK_CARD}, bs.ratings_count,
+                           (SELECT count(DISTINCT d.user_id) FROM user_follow f
+                            JOIN diary_entry d ON d.user_id = f.followee_id
+                            WHERE f.follower_id = app_user_id() AND d.book_id = bs.book_id) AS friends
+                    FROM book_summary bs WHERE bs.book_id = ANY(%s)""",
+                (list(close),),
+            )
+            rows = cur.fetchall()
+        for r in rows:
+            r["score"] = round(close[r["book_id"]] + 0.03 * float(r["average_rating"] or 0)
+                               + 0.005 * math.log1p(r.pop("ratings_count")) + 0.03 * r.pop("friends"), 4)
+        return sorted(rows, key=lambda r: -r["score"])[:10]
     with db.cursor() as cur:
         cur.execute(
             f"""

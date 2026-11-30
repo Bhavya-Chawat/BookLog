@@ -5,7 +5,7 @@ load_dotenv()
 from fastapi import Depends, FastAPI  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
-from app import graph, mongo, sync_worker  # noqa: E402
+from app import graph, learner, mongo, sync_worker  # noqa: E402
 from app.database import db  # noqa: E402
 from app.deps import viewer_optional  # noqa: E402
 from app.routes import admin, catalog, chat, diary, discover, lists, reels, social, users  # noqa: E402
@@ -35,11 +35,13 @@ def startup_event():
     mongo.ensure_indexes()
     graph.ensure_constraints()
     sync_worker.start()
+    learner.start()
 
 
 @app.on_event("shutdown")
 def shutdown_event():
     sync_worker.stop()
+    learner.stop()
     db.close()
 
 

@@ -22,6 +22,17 @@ def browse(
     return discover_service.browse(genre, sort, decade, max_pages, min_rating, offset, limit, mood)
 
 
+@router.get("/discover/feeling")
+def feeling(
+    q: str = Query(..., min_length=3, max_length=300),
+    limit: int = Query(24, ge=1, le=48),
+    genre: Optional[str] = None,
+    language: Optional[str] = Query(None, max_length=10),
+    min_rating: Optional[float] = Query(None, ge=0, le=5),
+):
+    return discover_service.search_by_feeling(q.strip(), limit, genre, language, min_rating)
+
+
 @router.get("/discover/moods")
 def moods():
     return discover_service.mood_index()
