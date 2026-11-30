@@ -18,6 +18,7 @@ os.chdir(os.path.dirname(HERE))
 
 from dotenv import load_dotenv  # noqa: E402
 
+os.environ["OPENAI_API_KEY"] = ""  # tests never call OpenAI
 load_dotenv()
 assert "booklog_test" in os.environ.get("DATABASE_URL", ""), "Run against booklog_test, not the real database"
 
